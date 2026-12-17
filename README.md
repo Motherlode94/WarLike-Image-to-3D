@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.12 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.13 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -34,7 +34,9 @@ The whole interface is the single file [index.html](index.html): markup, style a
 
 Generation is never available on the published page: it needs the local engine. A "text to image" source is shown disabled and marked as coming soon: it does nothing yet (see the [roadmap](docs/ROADMAP.md)). The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
 
-The 3D view draws the file's own triangles with its scene transforms (WebGL 2; a cloud of the real vertices where WebGL 2 is missing). Four displays: rendering, base colour, shape, points. The rendering applies the glTF metallic-roughness material: base colour, metallic and roughness, normal, occlusion and emissive maps with their factors, alpha mask, UV sets 0 and 1, colour maps read as sRGB. It is lit by two fixed lights and a fixed sky/ground ambient, so it is a preview, not what an engine will show: no environment reflections or image-based lighting, no alpha blending (drawn opaque), no material extensions, texture transforms, sampler settings, skins or animations.
+The 3D view draws the file's own triangles with its scene transforms (WebGL 2; a cloud of the real vertices where WebGL 2 is missing). Four displays: rendering, base colour, shape, points. The rendering applies the glTF metallic-roughness material: base colour, metallic and roughness, normal, occlusion and emissive maps with their factors, alpha mask, UV sets 0 and 1, colour maps read as sRGB, the file's texture wrap and filter settings, and hidden back faces for single-sided materials. It is lit by two fixed lights and a fixed sky/ground ambient, so it is a preview, not what an engine will show: no environment reflections or image-based lighting, no alpha blending (drawn opaque), no material extensions, texture transforms, skins or animations (rigged models are shown in their rest pose).
+
+The checks, the view and the levels of detail were tried on 20 public glTF sample models (Khronos glTF-Sample-Assets, not stored here): the page and the Python checks agree on every one, and all render without error. That is a test on real files, not on generated models, and not a certification.
 
 The page reports a material whose factors are out of range the same way `warlike-i3d materials` refuses it.
 
