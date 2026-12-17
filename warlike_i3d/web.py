@@ -1,42 +1,62 @@
 """Loopback-only local workspace. No remote service or automatic model download."""
 import argparse
+import hmac
 import json
 import secrets
 import subprocess
-import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
-from .triposr import validate_glb
+from .images import EXTENSIONS, MAX_BYTES, check_image
+from .triposr import generate
 
-MAX_IMAGE = 20 * 1024 * 1024
 UI = Path(__file__).with_name("ui")
+UPLOAD_TIMEOUT = 30
+CSP = "default-src 'self'; img-src 'self' blob: data:; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'"
 
-def serve(upstream, weights, output, port=8765):
+def create_server(upstream, weights, output, port=8765, *, runner=generate, token=None):
+    """Build the workspace server without starting it.
+
+    `runner` has the signature of triposr.generate; tests replace it, the workspace
+    never does. The session token is only ever given out in the address printed at
+    start-up: every /api/ request must send it back.
+    """
     root = Path(output).resolve()
     root.mkdir(parents=True, exist_ok=True)
     jobs = {}
     lock = threading.Lock()
-    token = secrets.token_urlsafe(32)
-    origin = f"http://127.0.0.1:{port}"
+    token = token or secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
+        # Applied to the connection socket: a stalled upload is dropped instead of holding a thread.
+        timeout = UPLOAD_TIMEOUT
+
+        def log_message(self, format, *args):
+            pass
+
         def reply(self, status, data, mime="application/json"):
             if isinstance(data, dict):
                 data = json.dumps(data).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", mime)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", CSP)
+                self.end_headers()
+                self.wfile.write(data)
+            except OSError:
+                self.close_connection = True
 
         def trusted(self):
-            return self.headers.get("Host") == f"127.0.0.1:{port}"
+            return self.headers.get("Host") == f"127.0.0.1:{server.server_address[1]}"
+
+        def authorised(self):
+            return hmac.compare_digest(self.headers.get("X-W3D-Token", "").encode(), token.encode())
 
         def do_GET(self):
             if not self.trusted():
@@ -45,8 +65,10 @@ def serve(upstream, weights, output, port=8765):
             if path in ("/", "/app.js", "/style.css"):
                 name = "index.html" if path == "/" else path[1:]
                 return self.reply(200, (UI/name).read_bytes(), {"index.html":"text/html; charset=utf-8","app.js":"text/javascript","style.css":"text/css"}[name])
-            if path == "/api/session":
-                return self.reply(200, {"token":token})
+            if not path.startswith("/api/"):
+                return self.reply(404, {"error":"Not found"})
+            if not self.authorised():
+                return self.reply(403, {"error":"Invalid local session"})
             if path == "/api/jobs":
                 with lock:
                     return self.reply(200, {"jobs":[{k:v for k,v in j.items() if k != "process"} for j in jobs.values()]})
@@ -59,8 +81,11 @@ def serve(upstream, weights, output, port=8765):
                 return self.reply(200, (root/pieces[2]/"result"/"mesh.glb").read_bytes(), "model/gltf-binary")
             return self.reply(404, {"error":"Not found"})
 
+        def busy(self):
+            return any(j["active"] for j in jobs.values())
+
         def do_POST(self):
-            if not self.trusted() or self.headers.get("Origin") != origin or self.headers.get("X-W3D-Token") != token:
+            if not self.trusted() or self.headers.get("Origin") != server.origin or not self.authorised():
                 return self.reply(403, {"error":"Invalid local session"})
             path = urlsplit(self.path).path
             if path.startswith("/api/cancel/"):
@@ -81,73 +106,69 @@ def serve(upstream, weights, output, port=8765):
                 device=self.headers.get("X-Device","cuda:0")
                 resolution=int(self.headers.get("X-Resolution","128"))
                 texture=int(self.headers.get("X-Texture","1024"))
-                if not 0<size<=MAX_IMAGE or ext not in (".png",".jpg",".jpeg",".webp") or device not in ("cuda:0","cpu") or resolution not in (128,256) or texture not in (512,1024,2048):
+                if not 0<size<=MAX_BYTES or ext not in EXTENSIONS or device not in ("cuda:0","cpu") or resolution not in (128,256) or texture not in (512,1024,2048):
                     raise ValueError("Invalid image or options")
             except ValueError as exc:
+                self.close_connection = True
                 return self.reply(400, {"error":str(exc)})
             with lock:
-                if any(j["state"] in ("queued","running","cancelled") and j.get("active") for j in jobs.values()):
+                if self.busy():
+                    self.close_connection = True
+                    return self.reply(409, {"error":"One generation at a time"})
+            # The image is received and checked before any job exists, so an upload that
+            # stalls or is not an image never occupies the single generation slot.
+            try:
+                raw=self.rfile.read(size)
+                if len(raw)!=size:
+                    raise ValueError("Incomplete upload")
+                check_image(raw,ext)
+            except (OSError,ValueError) as exc:
+                self.close_connection = True
+                return self.reply(400, {"error":str(exc) if isinstance(exc,ValueError) else "Image import failed"})
+            with lock:
+                if self.busy():
                     return self.reply(409, {"error":"One generation at a time"})
                 key=uuid.uuid4().hex
                 jobs[key]={"id":key,"state":"queued","active":True,"device":device}
             folder=root/key
             try:
-                raw=self.rfile.read(size)
-                if len(raw)!=size:
-                    raise ValueError("Incomplete upload")
                 folder.mkdir()
                 image=folder/("source"+ext)
                 image.write_bytes(raw)
-            except Exception:
+            except OSError:
                 with lock:
                     jobs[key].update(state="failed",active=False,error="Image import failed")
-                return self.reply(400, {"error":"Image import failed"})
+                return self.reply(500, {"error":"Image import failed"})
+
+            def register(process):
+                # Called by the runner as soon as the worker exists. Terminating the worker
+                # itself stops inference; a job cancelled while queued never starts it.
+                with lock:
+                    if jobs[key]["state"]=="cancelled":
+                        process.terminate()
+                    else:
+                        jobs[key]["process"]=process
+
             def run():
                 try:
                     with lock:
                         if jobs[key]["state"]=="cancelled":
                             return
                         jobs[key]["state"]="running"
-                    # Use the worker directly: terminating this process stops inference,
-                    # unlike terminating a parent CLI that spawned another worker.
-                    from .triposr import REVISION
-                    import os
-                    if subprocess.check_output(["git","-C",str(upstream),"rev-parse","HEAD"],text=True).strip()!=REVISION:
-                        raise ValueError("Unexpected TripoSR revision")
-                    if subprocess.check_output(["git","-C",str(upstream),"status","--porcelain","--untracked-files=no"],text=True).strip():
-                        raise ValueError("Modified upstream")
-                    if not all((weights/name).is_file() for name in ("config.yaml","model.ckpt")):
-                        raise ValueError("Missing local weights")
-                    result=folder/"result"
-                    result.mkdir()
-                    env=dict(os.environ,HF_HUB_OFFLINE="1",TRANSFORMERS_OFFLINE="1",PYTHONPATH=str(upstream))
-                    with (result/"inference.log").open("w") as log:
-                        with lock:
-                            if jobs[key]["state"]=="cancelled":
-                                return
-                            proc=subprocess.Popen([sys.executable,str(Path(__file__).with_name("triposr_worker.py")),str(image),str(weights),str(result/"mesh.glb"),device,str(resolution),str(texture)],cwd=upstream,env=env,stdout=log,stderr=subprocess.STDOUT)
-                            jobs[key]["process"]=proc
-                        try:
-                            code=proc.wait(timeout=1800)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                            proc.wait()
-                            raise RuntimeError("Inference timeout")
-                    with lock:
-                        if jobs[key]["state"]=="cancelled":
-                            return
-                    if code:
-                        raise RuntimeError("Inference failed; inspect local inference.log")
-                    evidence=validate_glb(result/"mesh.glb")
-                    evidence.update(provider="triposr",revision=REVISION,device_requested=device,resolution=resolution,texture=texture)
-                    (result/"manifest.json").write_text(json.dumps(evidence,indent=2),encoding="utf-8")
+                    evidence=runner(image,folder/"result",upstream,weights,device=device,resolution=resolution,texture=texture,on_process=register)
                     with lock:
                         if jobs[key]["state"]!="cancelled":
                             jobs[key].update(state="completed",evidence=evidence)
                 except Exception as exc:
+                    if isinstance(exc,subprocess.TimeoutExpired):
+                        error="Inference timeout"
+                    elif isinstance(exc,subprocess.CalledProcessError):
+                        error="Inference failed; inspect local inference.log"
+                    else:
+                        error=str(exc)
                     with lock:
                         if jobs[key]["state"]!="cancelled":
-                            jobs[key].update(state="failed",error=str(exc))
+                            jobs[key].update(state="failed",error=error)
                 finally:
                     with lock:
                         jobs[key].pop("process",None)
@@ -156,14 +177,29 @@ def serve(upstream, weights, output, port=8765):
             return self.reply(202, {"id":key})
 
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
-    print(f"W3D local workspace: {origin}",flush=True)
-    try:
-        server.serve_forever()
-    finally:
+    server.daemon_threads=True
+    server.origin=f"http://127.0.0.1:{server.server_address[1]}"
+    # The token travels in the fragment: browsers never send it to a server or in a Referer.
+    server.address=f"{server.origin}/#token={token}"
+    server.token=token
+
+    def stop_jobs():
         with lock:
             for job in jobs.values():
                 if job.get("process"):
                     job["process"].terminate()
+    server.stop_jobs=stop_jobs
+    return server
+
+def serve(upstream, weights, output, port=8765):
+    server=create_server(upstream,weights,output,port)
+    print(f"W3D local workspace — open this address (it carries this session's key):\n{server.address}",flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop_jobs()
         server.server_close()
 
 def main():

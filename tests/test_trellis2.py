@@ -1,4 +1,5 @@
 import unittest
+from support import png
 import tempfile
 from pathlib import Path
 from warlike_i3d.trellis2 import generate
@@ -19,7 +20,7 @@ class Trellis2Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)
             image=p/"input.png"
-            image.write_bytes(b"fixture")
+            image.write_bytes(png())
             with self.assertRaisesRegex(ValueError,"snapshot"):
                 generate(image,p/"job",p,p,acknowledge_dependencies=True)
             self.assertFalse((p/"job").exists())

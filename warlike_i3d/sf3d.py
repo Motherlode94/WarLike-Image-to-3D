@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from .images import check_image_file
 from .triposr import validate_glb
 
 REVISION = "ff21fc491b4dc5314bf6734c7c0dabd86b5f5bb2"
@@ -14,10 +15,7 @@ def generate(image, workspace, upstream, weights, *, accept_license=False, devic
     if not accept_license:
         raise ValueError("Review and accept the Stability AI Community License before use")
     image, workspace, upstream, weights = [Path(p).resolve() for p in (image, workspace, upstream, weights)]
-    if not image.is_file() or image.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise ValueError("Expected local image")
-    if image.stat().st_size > 20*1024*1024:
-        raise ValueError("Image exceeds 20 MiB")
+    check_image_file(image)
     if device not in ("cuda:0", "cpu") or texture not in (512,1024,2048) or remesh not in ("none","triangle","quad"):
         raise ValueError("Invalid generation settings")
     for name in ("config.yaml","model.safetensors"):

@@ -10,4 +10,6 @@ python -m warlike_i3d generate input.png --upstream /path/to/TripoSR --weights /
 
 The worker invokes TSR, extracts a mesh, bakes a UV atlas and embeds it with trimesh into GLB. This avoids passing a GLB filename to xatlas's OBJ exporter. CUDA is required by default; CPU requires explicit selection and may be slow. Texture baking requires working OpenGL through ModernGL. The 128/1024 defaults are conservative, not a guarantee of fitting 6GB VRAM.
 
+The source image is checked before anything runs: PNG, JPEG or WEBP content matching its extension, at most 20 MiB and 16 megapixels. `manifest.json` records the source and weights SHA-256, the pinned revision, the requested device and the duration, whether the job came from the command line or the local workspace.
+
 The adapter remains experimental and the catalog stays disabled pending dependency/license review and actual inference. No real GPU or textured GLB has been certified yet. Structural GLB checks are not complete glTF conformance tests. PBR maps, rigging, multi-view and Engine import certification remain separate.

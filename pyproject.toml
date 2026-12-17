@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "warlike-i3d"
+description = "WarLike Image-to-3D: local image-to-mesh workspace and adapters (experimental)."
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+# No runtime dependency: inference runs in each upstream model's own environment.
+dependencies = []
+
+[project.scripts]
+warlike-i3d = "warlike_i3d.__main__:main"
+
+[tool.setuptools]
+packages = ["warlike_i3d"]
+
+[tool.setuptools.dynamic]
+version = {attr = "warlike_i3d.__version__"}
+
+[tool.setuptools.package-data]
+warlike_i3d = ["ui/*"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# Real defects only (undefined names, unused imports, syntax); layout is not enforced.
+select = ["F", "E9"]

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from .images import check_image_file
 from .triposr import validate_glb
 
 REVISION = "75fbf0183001ed9876c8dbb35de6b68552ee08bd"
@@ -18,8 +19,7 @@ def generate(image, workspace, upstream, weights, *, acknowledge_dependencies=Fa
     if pipeline not in PIPELINES or texture not in (512,1024,2048,4096) or not 1000<=triangles<=1000000 or not 0<=seed<=2147483647:
         raise ValueError("Invalid generation settings")
     image,workspace,upstream,weights=[Path(p).resolve() for p in (image,workspace,upstream,weights)]
-    if not image.is_file() or image.suffix.lower() not in (".png",".jpg",".jpeg",".webp") or image.stat().st_size>20*1024*1024:
-        raise ValueError("Expected local image up to 20 MiB")
+    check_image_file(image)
     if not (weights/"pipeline.json").is_file():
         raise ValueError("Install official local model snapshot and auxiliary dependencies")
     if subprocess.check_output(["git","-C",str(upstream),"rev-parse","HEAD"],text=True).strip()!=REVISION:
