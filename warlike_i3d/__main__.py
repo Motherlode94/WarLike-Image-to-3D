@@ -23,6 +23,15 @@ def main():
     sf3d.add_argument("--device", choices=["cuda:0","cpu"], default="cuda:0")
     sf3d.add_argument("--texture", type=int, choices=[512,1024,2048], default=1024)
     sf3d.add_argument("--remesh", choices=["none","triangle","quad"], default="none")
+    trellis = commands.add_parser("generate-trellis2", help="Experimental TRELLIS.2 on dedicated GPU host")
+    trellis.add_argument("image")
+    for option in ("upstream", "weights", "output"):
+        trellis.add_argument("--"+option, required=True)
+    trellis.add_argument("--acknowledge-dependencies", action="store_true")
+    trellis.add_argument("--pipeline", choices=["512","1024","1024_cascade","1536_cascade"], default="512")
+    trellis.add_argument("--texture", type=int, choices=[512,1024,2048,4096], default=1024)
+    trellis.add_argument("--triangles", type=int, default=100000)
+    trellis.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.command == "models":
         result = model_catalog()
@@ -30,6 +39,11 @@ def main():
         from .sf3d import generate
         result = generate(args.image, args.output, args.upstream, args.weights, accept_license=args.accept_license,
                           device=args.device, texture=args.texture, remesh=args.remesh)
+    elif args.command == "generate-trellis2":
+        from .trellis2 import generate
+        result = generate(args.image, args.output, args.upstream, args.weights,
+                          acknowledge_dependencies=args.acknowledge_dependencies,
+                          pipeline=args.pipeline, texture=args.texture, triangles=args.triangles, seed=args.seed)
     else:
         from .triposr import generate
         result = generate(args.image, args.output, args.upstream, args.weights, device=args.device,
