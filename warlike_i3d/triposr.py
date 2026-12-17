@@ -37,6 +37,31 @@ def _positions(doc, binary, index):
         raise ValueError("Non-finite vertex positions")
     return values
 
+_INDEX_TYPES = {5121: "B", 5123: "H", 5125: "I"}
+
+def _indices(doc, binary, index, vertices):
+    """Check an index accessor against the binary chunk and the vertex count; return its length."""
+    accessor = item(doc.get("accessors", []), index, "index accessor")
+    count = accessor.get("count")
+    if type(count) is not int or count < 3:
+        raise ValueError("Empty index buffer")
+    code = _INDEX_TYPES.get(accessor.get("componentType"))
+    if code is None or accessor.get("type") != "SCALAR":
+        raise ValueError("Indices must be unsigned integer scalars")
+    if "sparse" in accessor or "bufferView" not in accessor:
+        raise ValueError("Compressed or sparse indices are unsupported")
+    view = item(doc.get("bufferViews", []), accessor["bufferView"], "index bufferView")
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    values = array(code)
+    if view.get("buffer") != 0 or type(start) is not int or start < 0 or start + count * values.itemsize > len(binary):
+        raise ValueError("Indices outside BIN")
+    values.frombytes(binary[start:start + count * values.itemsize])
+    if sys.byteorder == "big":
+        values.byteswap()
+    if max(values) >= vertices:
+        raise ValueError("Index beyond the vertex buffer")
+    return count
+
 def validate_glb(path):
     """Structural check of a generated GLB: one self-contained file whose geometry and
     textures are really present in its binary chunk. Not a rendering or quality check."""
@@ -45,7 +70,7 @@ def validate_glb(path):
         primitives = [p for mesh in doc.get("meshes", []) for p in mesh.get("primitives", [])]
         if not primitives or not all("POSITION" in p.get("attributes", {}) for p in primitives):
             raise ValueError("No mesh positions")
-        vertices = 0
+        vertices = triangles = 0
         low, high = [math.inf] * 3, [-math.inf] * 3
         for primitive in primitives:
             values = _positions(doc, binary, primitive["attributes"]["POSITION"])
@@ -53,10 +78,9 @@ def validate_glb(path):
             for axis in range(3):
                 low[axis] = min(low[axis], min(values[axis::3]))
                 high[axis] = max(high[axis], max(values[axis::3]))
-            if "indices" in primitive:
-                indices = item(doc.get("accessors", []), primitive["indices"], "index accessor")
-                if type(indices.get("count")) is not int or indices["count"] < 3:
-                    raise ValueError("Empty index buffer")
+            used = _indices(doc, binary, primitive["indices"], len(values) // 3) if "indices" in primitive else len(values) // 3
+            if primitive.get("mode", 4) == 4:
+                triangles += used // 3
         if not any(b > a for a, b in zip(low, high)):
             raise ValueError("Degenerate bounds")
         if not doc.get("images") or not doc.get("textures"):
@@ -65,7 +89,7 @@ def validate_glb(path):
             image_bytes(doc, binary, image)
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("Malformed GLB JSON") from exc
-    return {"bytes": len(raw), "primitives": len(primitives), "vertices": vertices,
+    return {"bytes": len(raw), "primitives": len(primitives), "vertices": vertices, "triangles": triangles,
             "sha256": hashlib.sha256(raw).hexdigest()}
 
 def check_upstream(upstream, weights):

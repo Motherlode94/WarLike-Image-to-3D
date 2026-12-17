@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.9 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.10 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -29,10 +29,12 @@ See [roadmap](docs/ROADMAP.md) and [provider catalog](warlike_i3d/catalog.py).
 
 The whole interface is the single file [index.html](index.html): markup, style and code, with no other file to load. It works three ways:
 
-- **Published as a static site** (Cloudflare Pages serves the repository root) or **opened from disk**: check a source image, open a GLB to check its structure, preview its real vertices, list its PBR materials and save its embedded textures. Everything runs in the browser; no file is uploaded.
+- **Published as a static site** (Cloudflare Pages serves the repository root) or **opened from disk**: check a source image, open or drop a GLB to check its structure, view it in 3D, list its PBR materials, save its embedded textures and save the inspection report as JSON. Everything runs in the browser; no file is uploaded.
 - **Served by the local engine** (below): the same page, plus generation.
 
 Generation is never available on the published page: it needs the local engine. The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
+
+The 3D view draws the file's own triangles with its scene transforms, simple lighting and the base-colour texture (WebGL 2; a cloud of the real vertices where WebGL 2 is missing). Three displays: textured, plain material, points. It is a quick look, not a PBR renderer: metallic, roughness, normal, occlusion and emissive maps, alpha blending, skins and animations are not drawn.
 
 The page allows only its own script and style, by SHA-256, in a Content-Security-Policy it carries itself. After editing it, run `python scripts/seal_page.py`: it refreshes the two hashes and the copy shipped in the package (`warlike_i3d/ui/index.html`). CI fails if this was forgotten.
 
@@ -44,11 +46,11 @@ Run in the configured TripoSR Python environment:
 python -m warlike_i3d.web --upstream /path/to/TripoSR --weights /path/to/weights --output outputs
 ````
 
-Open the address printed at start-up, of the form `http://127.0.0.1:8765/#token=…`. It carries this session's key: the workspace keeps it for the tab and every `/api/` request must send it, so another local account cannot list jobs or download results by guessing the port. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. An uploaded file is checked before a job is created: its content must be a PNG, JPEG or WEBP matching its extension, at most 20 MiB and 16 megapixels (header inspection, not pixel decoding). The workspace runs the same code path as `warlike-i3d generate`, so its manifest records the same provenance (source and weights hashes, revision, duration). Completed results expose their generated GLB, not a placeholder. The interactive preview samples actual vertex positions (untextured point cloud; not a full scene/texture renderer). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
+Open the address printed at start-up, of the form `http://127.0.0.1:8765/#token=…`. It carries this session's key: the workspace keeps it for the tab and every `/api/` request must send it, so another local account cannot list jobs or download results by guessing the port. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. An uploaded file is checked before a job is created: its content must be a PNG, JPEG or WEBP matching its extension, at most 20 MiB and 16 megapixels (header inspection, not pixel decoding). The workspace runs the same code path as `warlike-i3d generate`, so its manifest records the same provenance (source and weights hashes, revision, duration). Completed results expose their generated GLB, not a placeholder. The interactive preview draws the generated triangles with their base-colour texture (see above for its limits). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
 
 ## Structural GLB checks
 
-A generated GLB is accepted only if it is one self-contained file (JSON and BIN chunks, no external URI) whose positions are float VEC3 data really present in the binary chunk, finite and not degenerate, with at least one embedded texture whose bytes match its declared format. The same reader serves PBR inspection and rigging, so a result that passes can be opened by them. This is still not glTF conformance, rendering or quality certification; Draco-compressed or sparse positions are refused.
+A generated GLB is accepted only if it is one self-contained file (JSON and BIN chunks, no external URI) whose positions are float VEC3 data really present in the binary chunk, finite and not degenerate, whose indices are unsigned integers that stay inside the binary chunk and the vertex buffer, with at least one embedded texture whose bytes match its declared format. The same reader serves PBR inspection and rigging, so a result that passes can be opened by them. This is still not glTF conformance, rendering or quality certification; Draco-compressed or sparse positions are refused.
 
 ## Stable Fast 3D
 
