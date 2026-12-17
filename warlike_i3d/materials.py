@@ -29,8 +29,10 @@ def read_glb(source):
         raise ValueError("Expected self-contained JSON and BIN chunks")
     doc=json.loads(chunks[0][1])
     binary=chunks[1][1]
+    if not isinstance(doc,dict) or not isinstance(doc.get("buffers",[]),list):
+        raise ValueError("Malformed GLB JSON")
     buffers=doc.get("buffers",[])
-    if len(buffers)!=1 or "uri" in buffers[0] or not isinstance(buffers[0].get("byteLength"),int) or not 0<=buffers[0]["byteLength"]<=len(binary) or len(binary)-buffers[0]["byteLength"]>3:
+    if len(buffers)!=1 or not isinstance(buffers[0],dict) or "uri" in buffers[0] or not isinstance(buffers[0].get("byteLength"),int) or not 0<=buffers[0]["byteLength"]<=len(binary) or len(binary)-buffers[0]["byteLength"]>3:
         raise ValueError("Invalid or external GLB buffer")
     return raw,doc,binary[:buffers[0]["byteLength"]]
 

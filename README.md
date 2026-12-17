@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.8 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.9 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -12,6 +12,8 @@ Python 3.11+ (standard library for catalog and structural checks; inference requ
 python -m unittest discover -s tests -v
 python -m warlike_i3d models
 ```
+
+Optional: `pip install .` adds the `warlike-i3d` command (no dependency is installed). CI runs the tests on Python 3.11 to 3.13 and `ruff check .` for undefined names and unused imports.
 
 The catalog lists candidate providers, not installed or working models. I3D.02 provides the experimental TripoSR adapter and structural GLB checks. See [local generation instructions](docs/TRIPOSR.md). Actual GPU inference and output certification are pending. No placeholder mesh counts as a generation result.
 
@@ -31,7 +33,11 @@ Run in the configured TripoSR Python environment:
 python -m warlike_i3d.web --upstream /path/to/TripoSR --weights /path/to/weights --output outputs
 ````
 
-Open http://127.0.0.1:8765/ in your browser. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. Completed results expose their generated GLB, not a placeholder. The interactive preview samples actual vertex positions (untextured point cloud; not a full scene/texture renderer). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
+Open the address printed at start-up, of the form `http://127.0.0.1:8765/#token=…`. It carries this session's key: the workspace keeps it for the tab and every `/api/` request must send it, so another local account cannot list jobs or download results by guessing the port. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. An uploaded file is checked before a job is created: its content must be a PNG, JPEG or WEBP matching its extension, at most 20 MiB and 16 megapixels (header inspection, not pixel decoding). The workspace runs the same code path as `warlike-i3d generate`, so its manifest records the same provenance (source and weights hashes, revision, duration). Completed results expose their generated GLB, not a placeholder. The interactive preview samples actual vertex positions (untextured point cloud; not a full scene/texture renderer). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
+
+## Structural GLB checks
+
+A generated GLB is accepted only if it is one self-contained file (JSON and BIN chunks, no external URI) whose positions are float VEC3 data really present in the binary chunk, finite and not degenerate, with at least one embedded texture whose bytes match its declared format. The same reader serves PBR inspection and rigging, so a result that passes can be opened by them. This is still not glTF conformance, rendering or quality certification; Draco-compressed or sparse positions are refused.
 
 ## Stable Fast 3D
 

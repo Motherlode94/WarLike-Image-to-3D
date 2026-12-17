@@ -14,6 +14,8 @@ def main():
     if device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; choose CPU explicitly")
     with Image.open(image) as source:
+        if source.width*source.height > 16000000:
+            raise ValueError("Image exceeds pixel budget")
         source.load()
         rgba = source.convert("RGBA")
         rgb = Image.new("RGB", rgba.size, (128, 128, 128))
