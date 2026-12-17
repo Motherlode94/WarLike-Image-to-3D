@@ -39,3 +39,25 @@ jobs:
           cd "$RUNNER_TEMP"
           warlike-i3d --version
           python -c "from warlike_i3d.page import load; page, policy = load(); assert b'W3D' in page and 'sha256-' in policy"
+  browser:
+    # index.html in Chromium: published, opened from disk and served by the local engine
+    # (inference replaced by a stand-in), judged on what is really drawn.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright@1.56.1
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-1.56.1
+      - run: npx playwright install chromium
+      - run: node tests/browser/page.mjs
+

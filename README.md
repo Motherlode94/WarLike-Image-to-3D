@@ -13,6 +13,15 @@ python -m unittest discover -s tests -v
 python -m warlike_i3d models
 ```
 
+The page is also driven in a real browser (needs Node.js and Playwright's Chromium):
+
+```sh
+npm install --no-save playwright && npx playwright install chromium
+node tests/browser/page.mjs
+```
+
+It opens `index.html` as a published file, from disk and through the local engine, and counts the colours actually drawn in the 3D view: each material map, the displays, face culling, the levels of detail, the fallback without WebGL 2, and the Content-Security-Policy. Inference is replaced by a stand-in that copies a fixture, so this proves the interface and nothing about any model. CI runs it on every pull request, with a software renderer.
+
 Optional: `pip install .` adds the `warlike-i3d` command (no dependency is installed). CI runs the tests on Python 3.11 to 3.13 and `ruff check .` for undefined names and unused imports.
 
 The catalog lists candidate providers, not installed or working models. I3D.02 provides the experimental TripoSR adapter and structural GLB checks. See [local generation instructions](docs/TRIPOSR.md). Actual GPU inference and output certification are pending. No placeholder mesh counts as a generation result.
