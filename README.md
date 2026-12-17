@@ -1,19 +1,19 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.1 — foundation, no inference backend certified.
+Version 0.1.0-alpha.2 — experimental local TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
 ## Quick start
 
-Python 3.11+ (standard library only for this foundation).
+Python 3.11+ (standard library for catalog and structural checks; inference requires the upstream environment).
 
 ```sh
 python -m unittest discover -s tests -v
 python -m warlike_i3d models
 ```
 
-The catalog lists candidate providers, not installed or working models. I3D.02 implements TripoSR and verifies a real textured GLB. No placeholder mesh counts as a generation result.
+The catalog lists candidate providers, not installed or working models. I3D.02 provides the experimental TripoSR adapter and structural GLB checks. See [local generation instructions](docs/TRIPOSR.md). Actual GPU inference and output certification are pending. No placeholder mesh counts as a generation result.
 
 ## Architecture
 
