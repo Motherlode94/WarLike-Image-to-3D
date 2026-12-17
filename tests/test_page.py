@@ -36,6 +36,15 @@ class PageTests(unittest.TestCase):
         # The policy must come before the code it governs.
         self.assertLess(HTML.index("Content-Security-Policy"), HTML.index("<style>"))
 
+    def test_text_to_image_is_announced_but_cannot_be_used(self):
+        # Coming soon: the controls exist, are disabled, and no code refers to them.
+        self.assertRegex(HTML, r'<textarea id="prompt"[^>]*\bdisabled\b')
+        self.assertRegex(HTML, r'<button type="button" id="textToImage" disabled>')
+        self.assertIn("rien n'est généré à partir d'un texte", HTML)
+        script = re.search(r"<script>(.*?)</script>", HTML, re.S).group(1)
+        self.assertNotIn("textToImage", script)
+        self.assertNotIn("prompt", script)
+
     def test_edit_without_sealing_is_detected(self):
         edited = HTML.replace('"use strict";', '"use strict";fetch("//example.invalid");')
         self.assertNotEqual(page.seal(edited), edited)

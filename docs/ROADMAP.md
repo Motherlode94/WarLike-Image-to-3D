@@ -12,5 +12,6 @@
 - I3D.10 Asset Stores and Library.
 - I3D.11 Engine import, Play and Export certification.
 - I3D.12 Batch generation, offline and remote workflows.
+- I3D.13 Text to image as an optional source (planned): a prompt produces the source image, which then follows the same image checks. The page shows the option disabled and marked "coming soon"; no provider is chosen, integrated or licensed yet.
 
 Acceptance: never report generated geometry unless a real provider ran successfully; validate GLB contents, textures, bounds and finite vertices before publishing. Preserve provenance, model license and revision. No automatic external upload. No changes to Engine while its performance certification remains open.

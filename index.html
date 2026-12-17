@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-utKi83iJSElzYZvT3edRzQzFxI3b9OBpr/3/SXIJ1fA='; style-src 'sha256-lZ821qXIxU1LYXN00j24H6cEi0zwp1+zo1bCUnjEh1c='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-utKi83iJSElzYZvT3edRzQzFxI3b9OBpr/3/SXIJ1fA='; style-src 'sha256-scnNIaiy9iH0QgZCe5+5H3QMSHg4FQ6XUv10zjFRfWI='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="W3D — WarLike Image to 3D : contrôle, aperçu et matériaux d'un modèle GLB dans le navigateur ; génération sur ta machine.">
 <title>W3D — WarLike Image to 3D</title>
 <style>
@@ -19,7 +19,10 @@ h2{font-size:13px;letter-spacing:1px;color:#b1c6df;margin:0 0 14px;text-transfor
 h2:not(:first-child){margin-top:26px;padding-top:18px;border-top:1px solid #354354}
 h3{font-size:13px;margin:16px 0 6px;color:#e5e9ef}
 label{display:block;margin:12px 0}
-select,button,input{font:inherit}
+select,button,input,textarea{font:inherit}
+textarea{display:block;width:100%;margin-top:6px;padding:10px;background:#141b25;color:#e5e9ef;border:1px solid #455b75;border-radius:5px;resize:vertical}
+textarea:disabled{opacity:.6}
+.soon{display:inline-block;margin-left:6px;padding:1px 7px;border:1px solid #92bda9;border-radius:10px;color:#92bda9;font-size:10px;letter-spacing:1px;vertical-align:1px}
 select,button,.pick{display:block;width:100%;margin-top:6px;padding:10px;background:#28384b;color:#e5e9ef;border:1px solid #455b75;border-radius:5px}
 button,.pick{background:#326bac;cursor:pointer;text-align:center}
 button.quiet{background:#28384b;width:auto;display:inline-block;padding:5px 10px;margin:0 0 0 8px}
@@ -58,6 +61,11 @@ body.dropping main{outline:2px dashed #75b5fa;outline-offset:-6px}
 <label class="pick">Choisir PNG, JPG, WEBP<input id="file" type="file" accept=".png,.jpg,.jpeg,.webp"></label>
 <img id="source" alt="Aperçu de l'image source" hidden>
 <p id="imageVerdict" role="status">Objet centré, fond transparent ou gris neutre. 20 Mio et 16 mégapixels au plus.</p>
+<h2>Texte vers image <span class="soon">Bientôt</span></h2>
+<label for="prompt">Décrire l'objet au lieu de fournir une image</label>
+<textarea id="prompt" rows="3" disabled placeholder="Exemple : une chaise en bois clair, vue de trois quarts"></textarea>
+<button type="button" id="textToImage" disabled>Créer l'image — bientôt disponible</button>
+<p class="muted">Cette option n'existe pas encore : rien n'est généré à partir d'un texte pour l'instant.</p>
 </aside>
 
 <section>
