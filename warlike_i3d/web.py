@@ -10,11 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from .images import EXTENSIONS, MAX_BYTES, check_image
+from .page import load
 from .triposr import generate
 
-UI = Path(__file__).with_name("ui")
 UPLOAD_TIMEOUT = 30
-CSP = "default-src 'self'; img-src 'self' blob: data:; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'"
 
 def create_server(upstream, weights, output, port=8765, *, runner=generate, token=None):
     """Build the workspace server without starting it.
@@ -28,6 +27,8 @@ def create_server(upstream, weights, output, port=8765, *, runner=generate, toke
     jobs = {}
     lock = threading.Lock()
     token = token or secrets.token_urlsafe(32)
+    # The whole interface is one file; its policy allows only that file's own script and style.
+    page, csp = load()
 
     class Handler(BaseHTTPRequestHandler):
         # Applied to the connection socket: a stalled upload is dropped instead of holding a thread.
@@ -46,7 +47,7 @@ def create_server(upstream, weights, output, port=8765, *, runner=generate, toke
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("Content-Security-Policy", CSP)
+                self.send_header("Content-Security-Policy", csp)
                 self.end_headers()
                 self.wfile.write(data)
             except OSError:
@@ -62,9 +63,8 @@ def create_server(upstream, weights, output, port=8765, *, runner=generate, toke
             if not self.trusted():
                 return self.reply(403, {"error":"Invalid host"})
             path = urlsplit(self.path).path
-            if path in ("/", "/app.js", "/style.css"):
-                name = "index.html" if path == "/" else path[1:]
-                return self.reply(200, (UI/name).read_bytes(), {"index.html":"text/html; charset=utf-8","app.js":"text/javascript","style.css":"text/css"}[name])
+            if path in ("/", "/index.html"):
+                return self.reply(200, page, "text/html; charset=utf-8")
             if not path.startswith("/api/"):
                 return self.reply(404, {"error":"Not found"})
             if not self.authorised():

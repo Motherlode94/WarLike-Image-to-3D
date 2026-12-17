@@ -21,6 +21,7 @@ jobs:
       - run: python -m compileall -q warlike_i3d tests
       - run: python -m unittest discover -s tests -v
       - run: python -m warlike_i3d --version
+      - run: node --version
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -31,9 +32,10 @@ jobs:
           python-version: '3.11'
       - run: pip install ruff==0.16.9
       - run: ruff check .
+      - run: python scripts/seal_page.py --check
       - name: Install the package and run it from outside the checkout
         run: |
           pip install .
           cd "$RUNNER_TEMP"
           warlike-i3d --version
-          python -c "from importlib.resources import files; ui = files('warlike_i3d') / 'ui'; assert all((ui / name).is_file() for name in ('index.html', 'app.js', 'style.css'))"
+          python -c "from warlike_i3d.page import load; page, policy = load(); assert b'W3D' in page and 'sha256-' in policy"

@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eigkxV94gc1DKCMtB2wPAw1HQqMexx5P5PCKwB6pppY='; style-src 'sha256-q38ZLeQ5p5Kjuo/chujvSih54PHrV1RvqjXqXvZN0jQ='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="W3D — WarLike Image to 3D : contrôle, aperçu et matériaux d'un modèle GLB dans le navigateur ; génération sur ta machine.">
+<title>W3D — WarLike Image to 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151d;color:#e5e9ef;font:14px/1.5 system-ui,sans-serif}
+header,footer{padding:16px 24px;background:#1a222e;border-bottom:1px solid #354354;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+header strong{font-size:26px;letter-spacing:3px;color:#75b5fa}
+header small{margin-left:auto;color:#92bda9;letter-spacing:1px}
+footer{font-size:12px;color:#a7b3c2;border-top:1px solid #354354;border-bottom:0}
+main{display:grid;grid-template-columns:270px minmax(0,1fr) 310px;gap:12px;padding:12px;align-items:start}
+aside,section{background:#1a222e;border:1px solid #354354;border-radius:8px;padding:16px;min-width:0}
+h2{font-size:13px;letter-spacing:1px;color:#b1c6df;margin:0 0 14px;text-transform:uppercase}
+h2:not(:first-child){margin-top:26px;padding-top:18px;border-top:1px solid #354354}
+h3{font-size:13px;margin:16px 0 6px;color:#e5e9ef}
+label{display:block;margin:12px 0}
+select,button,input{font:inherit}
+select,button,.pick{display:block;width:100%;margin-top:6px;padding:10px;background:#28384b;color:#e5e9ef;border:1px solid #455b75;border-radius:5px}
+button,.pick{background:#326bac;cursor:pointer;text-align:center}
+button.quiet{background:#28384b;width:auto;display:inline-block;padding:5px 10px;margin:0 0 0 8px}
+button:disabled{opacity:.5;cursor:default}
+.pick input{position:absolute;width:1px;height:1px;opacity:0}
+.pick:focus-within,button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #9ccbff;outline-offset:2px}
+img{max-width:100%;object-fit:contain;max-height:300px;display:block;margin:12px auto 0;background:#111923}
+canvas{width:100%;height:auto;background:#111923;border:1px solid #354354;touch-action:none;display:block}
+p{color:#a7b3c2;margin:10px 0}
+a{color:#8ac2ff}
+pre{background:#111923;border:1px solid #354354;border-radius:5px;padding:10px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,Consolas,monospace;color:#cfe0f3}
+ul{margin:8px 0;padding:0;list-style:none}
+li{padding:6px 0;border-top:1px solid #2a3646;overflow-wrap:anywhere}
+li:first-child{border-top:0}
+.ok{color:#8fd6a8}.bad{color:#ff9d8a}.muted{color:#8d9aab}
+.verdict{font-weight:600;margin:14px 0 4px}
+.maps{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:10px}
+.map{background:#141b25;border:1px solid #354354;border-radius:6px;padding:8px;font-size:12px}
+.map img{max-height:140px;margin:0 auto 8px}
+.job{border-top:1px solid #354354;padding:10px 0;overflow-wrap:anywhere;display:flex;align-items:center;justify-content:space-between;gap:8px}
+[hidden]{display:none!important}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><strong>W3D</strong><span>WarLike Image to 3D</span><small id="mode">EXPÉRIMENTAL</small></header>
+<main>
+<aside>
+<h2>01 / Image source</h2>
+<label class="pick">Choisir PNG, JPG, WEBP<input id="file" type="file" accept=".png,.jpg,.jpeg,.webp"></label>
+<img id="source" alt="Aperçu de l'image source" hidden>
+<p id="imageVerdict" role="status">Objet centré, fond transparent ou gris neutre. 20 Mio et 16 mégapixels au plus.</p>
+</aside>
+
+<section>
+<h2>02 / Modèle</h2>
+<canvas id="preview" width="900" height="560" aria-label="Aperçu géométrique interactif du modèle"></canvas>
+<p id="previewStatus" role="status">Aucun modèle ouvert. L'aperçu montre les sommets réels du fichier, sans texture.</p>
+<label class="pick">Ouvrir un fichier GLB<input id="glb" type="file" accept=".glb,model/gltf-binary"></label>
+<a id="download" hidden download="mesh.glb">Exporter le GLB généré</a>
+<div id="report" hidden>
+<h2>Contrôle du fichier</h2>
+<p class="verdict" id="glbVerdict"></p>
+<ul id="glbFacts"></ul>
+<p class="muted">Contrôle de structure uniquement : ni conformité glTF complète, ni rendu, ni qualité visuelle.</p>
+<h2>Matériaux et textures</h2>
+<ul id="materials"></ul>
+<div class="maps" id="maps"></div>
+</div>
+</section>
+
+<aside>
+<h2>03 / Génération</h2>
+<div id="engineOff">
+<p id="engineNote">La génération s'exécute sur ta machine, jamais sur cette page : aucune image n'est envoyée.</p>
+<p>Lance l'espace local dans l'environnement Python de TripoSR, puis ouvre l'adresse qu'il affiche :</p>
+<pre>python -m warlike_i3d.web --upstream /chemin/TripoSR --weights /chemin/poids --output outputs</pre>
+<p class="muted">Aucun moteur de génération n'est encore certifié. Le contrôle d'image et l'ouverture d'un GLB fonctionnent sans lui.</p>
+</div>
+<div id="engineOn" hidden>
+<label>Modèle<select disabled><option>TripoSR (expérimental)</option></select></label>
+<label>Calcul<select id="device"><option value="cuda:0">CUDA</option><option value="cpu">CPU</option></select></label>
+<label>Maillage<select id="resolution"><option>128</option><option>256</option></select></label>
+<label>Texture<select id="texture"><option>512</option><option selected>1024</option><option>2048</option></select></label>
+<button id="generate" disabled>Générer le modèle</button>
+<p id="status" role="status">En attente d'une image.</p>
+<h2>04 / Tâches</h2>
+<div id="jobs"></div>
+</div>
+<h2>Outils en ligne de commande</h2>
+<p>Niveaux de détail et squelette demandent Blender :</p>
+<pre>python -m warlike_i3d optimize modele.glb --output outputs/lod</pre>
+<pre>python -m warlike_i3d rig modele.glb --template squelette.glb --output outputs/rig</pre>
+</aside>
+</main>
+<footer>Tout se passe dans ce navigateur ou sur ta machine : aucun fichier n'est transmis. Aucun résultat simulé.</footer>
+<script>
+"use strict";
+// ---- Pure checks: no DOM here. The same rules as warlike_i3d/images.py, materials.py and
+// triposr.validate_glb; tests/test_page.py runs both sides on the same files and compares.
+const W3D = (() => {
+  const MAX_BYTES = 20 * 1024 * 1024, MAX_PIXELS = 16000000;
+  const EXTENSIONS = {png: "png", jpg: "jpeg", jpeg: "jpeg", webp: "webp"};
+  const fail = message => { throw new Error(message); };
+  const starts = (bytes, signature, at = 0) => signature.every((value, i) => bytes[at + i] === value);
+  const int = value => Number.isInteger(value);
+
+  function probeImage(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (starts(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+      if (bytes.length < 24 || !starts(bytes, [0x49, 0x48, 0x44, 0x52], 12)) fail("En-tête PNG tronqué");
+      return {format: "png", width: view.getUint32(16), height: view.getUint32(20)};
+    }
+    if (starts(bytes, [0xff, 0xd8])) {
+      let offset = 2;
+      while (offset + 4 <= bytes.length) {
+        if (bytes[offset] !== 0xff) fail("Marqueur JPEG invalide");
+        const marker = bytes[offset + 1];
+        if (marker === 0xff) { offset += 1; continue; }
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { offset += 2; continue; }
+        const size = view.getUint16(offset + 2);
+        if (size < 2) fail("Segment JPEG invalide");
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          if (offset + 9 > bytes.length) break;
+          return {format: "jpeg", width: view.getUint16(offset + 7), height: view.getUint16(offset + 5)};
+        }
+        if (marker === 0xda) break;
+        offset += 2 + size;
+      }
+      fail("En-tête d'image JPEG introuvable");
+    }
+    if (starts(bytes, [0x52, 0x49, 0x46, 0x46]) && starts(bytes, [0x57, 0x45, 0x42, 0x50], 8)) {
+      if (bytes.length < 30) fail("En-tête WEBP tronqué");
+      const kind = String.fromCharCode(...bytes.subarray(12, 16));
+      const u24 = at => bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16;
+      if (kind === "VP8X") return {format: "webp", width: u24(24) + 1, height: u24(27) + 1};
+      if (kind === "VP8L") {
+        if (bytes[20] !== 0x2f) fail("En-tête WEBP sans perte invalide");
+        const bits = view.getUint32(21, true);
+        return {format: "webp", width: (bits & 0x3fff) + 1, height: (bits >>> 14 & 0x3fff) + 1};
+      }
+      if (kind === "VP8 ") {
+        if (!starts(bytes, [0x9d, 0x01, 0x2a], 23)) fail("En-tête WEBP avec perte invalide");
+        return {format: "webp", width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff};
+      }
+      fail("Variante WEBP non prise en charge");
+    }
+    fail("Ce fichier n'est pas une image PNG, JPEG ou WEBP");
+  }
+
+  function checkImage(bytes, name) {
+    const expected = EXTENSIONS[String(name).split(".").pop().toLowerCase()];
+    if (!expected) fail("Extension attendue : PNG, JPG ou WEBP");
+    if (!bytes.length || bytes.length > MAX_BYTES) fail("L'image dépasse 20 Mio");
+    const image = probeImage(bytes);
+    if (image.format !== expected) fail("Le contenu ne correspond pas à l'extension du fichier");
+    if (image.width < 1 || image.height < 1) fail("L'image ne contient aucun pixel");
+    if (image.width * image.height > MAX_PIXELS) fail("L'image dépasse 16 mégapixels");
+    return image;
+  }
+
+  function readGlb(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length < 20 || view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== bytes.length)
+      fail("En-tête GLB invalide");
+    const chunks = [];
+    let offset = 12;
+    while (offset < bytes.length) {
+      if (offset + 8 > bytes.length) fail("Bloc tronqué");
+      const size = view.getUint32(offset, true), kind = view.getUint32(offset + 4, true);
+      offset += 8;
+      if (size % 4 || offset + size > bytes.length) fail("Longueur de bloc invalide");
+      chunks.push([kind, bytes.subarray(offset, offset + size)]);
+      offset += size;
+    }
+    if (chunks.length !== 2 || chunks[0][0] !== 0x4e4f534a || chunks[1][0] !== 0x004e4942) fail("Un bloc JSON puis un bloc BIN sont attendus");
+    let doc;
+    try { doc = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(chunks[0][1])); } catch { fail("JSON du GLB illisible"); }
+    const buffers = doc && typeof doc === "object" && !Array.isArray(doc) ? doc.buffers ?? [] : null;
+    if (!Array.isArray(buffers)) fail("JSON du GLB mal formé");
+    const first = buffers[0], binary = chunks[1][1];
+    if (buffers.length !== 1 || !first || typeof first !== "object" || "uri" in first || !int(first.byteLength) || first.byteLength < 0 || first.byteLength > binary.length || binary.length - first.byteLength > 3)
+      fail("Tampon du GLB invalide ou externe");
+    return {doc, binary: binary.subarray(0, first.byteLength)};
+  }
+
+  const item = (items, index, label) => {
+    if (!Array.isArray(items) || !int(index) || index < 0 || index >= items.length) fail("Index invalide : " + label);
+    return items[index];
+  };
+
+  function imageBytes(doc, binary, image) {
+    if ("uri" in image) fail("Image externe ou en URI de données non prise en charge");
+    const view = item(doc.bufferViews ?? [], image.bufferView, "vue de l'image");
+    const start = view.byteOffset ?? 0, size = view.byteLength;
+    if (view.buffer !== 0 || !int(start) || !int(size) || start < 0 || size <= 0 || start + size > binary.length) fail("Image hors du bloc binaire");
+    const data = binary.subarray(start, start + size), mime = image.mimeType;
+    if (mime === "image/png" && starts(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return {data, ext: "png", mime};
+    if (mime === "image/jpeg" && starts(data, [0xff, 0xd8])) return {data, ext: "jpg", mime};
+    if (mime === "image/webp" && data.length >= 12 && starts(data, [0x52, 0x49, 0x46, 0x46]) && starts(data, [0x57, 0x45, 0x42, 0x50], 8)) return {data, ext: "webp", mime};
+    fail("Format d'image non pris en charge ou différent du type déclaré");
+  }
+
+  // Returns every position as a Float32Array (x, y, z, …) after checking it is really in the file.
+  function positions(doc, binary, index) {
+    const accessor = item(doc.accessors ?? [], index, "accesseur POSITION"), count = accessor.count;
+    if (accessor.componentType !== 5126 || accessor.type !== "VEC3" || !int(count) || count < 1) fail("Les positions doivent être des VEC3 flottants non vides");
+    if ("sparse" in accessor || !("bufferView" in accessor)) fail("Positions compressées ou « sparse » non prises en charge");
+    const view = item(doc.bufferViews ?? [], accessor.bufferView, "vue des positions");
+    const stride = view.byteStride ?? 12, start = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+    if (view.buffer !== 0 || !int(stride) || stride < 12 || !int(start) || start < 0) fail("Vue des positions invalide");
+    if (start + (count - 1) * stride + 12 > binary.length) fail("Positions hors du bloc binaire");
+    const data = new DataView(binary.buffer, binary.byteOffset, binary.byteLength), values = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) for (let axis = 0; axis < 3; axis++) {
+      const value = data.getFloat32(start + i * stride + axis * 4, true);
+      if (!Number.isFinite(value)) fail("Positions de sommets non finies");
+      values[i * 3 + axis] = value;
+    }
+    return values;
+  }
+
+  function checkGlb(bytes) {
+    const {doc, binary} = readGlb(bytes);
+    try {
+      const primitives = (doc.meshes ?? []).flatMap(mesh => mesh.primitives ?? []);
+      if (!primitives.length || !primitives.every(p => p.attributes && "POSITION" in p.attributes)) fail("Aucune position de maillage");
+      const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity], clouds = [];
+      let vertices = 0, triangles = 0;
+      for (const primitive of primitives) {
+        const values = positions(doc, binary, primitive.attributes.POSITION);
+        vertices += values.length / 3;
+        for (let i = 0; i < values.length; i++) { low[i % 3] = Math.min(low[i % 3], values[i]); high[i % 3] = Math.max(high[i % 3], values[i]); }
+        clouds.push(values);
+        if ("indices" in primitive) {
+          const indices = item(doc.accessors ?? [], primitive.indices, "accesseur d'index");
+          if (!int(indices.count) || indices.count < 3) fail("Tampon d'index vide");
+          triangles += Math.floor(indices.count / 3);
+        } else triangles += Math.floor(values.length / 9);
+      }
+      if (!low.some((value, axis) => high[axis] > value)) fail("Volume englobant dégénéré");
+      if (!(doc.images ?? []).length || !(doc.textures ?? []).length) fail("Aucune texture");
+      const images = doc.images.map(image => imageBytes(doc, binary, image));
+      return {doc, binary, bytes: bytes.length, primitives: primitives.length, vertices, triangles, low, high, clouds, images};
+    } catch (error) {
+      if (error instanceof TypeError) fail("JSON du GLB mal formé");
+      throw error;
+    }
+  }
+
+  // Material factors and texture bindings, as `warlike-i3d materials` reports them.
+  function inspectMaterials(doc, binary) {
+    const images = (doc.images ?? []).map((image, index) => ({index, ...imageBytes(doc, binary, image)}));
+    const textures = doc.textures ?? [];
+    const map = (info, channels) => {
+      if (info == null) return null;
+      const texture = item(textures, info.index, "texture");
+      const source = texture.extensions?.EXT_texture_webp ? texture.extensions.EXT_texture_webp.source : texture.source;
+      item(images, source, "image");
+      const uv = info.extensions?.KHR_texture_transform?.texCoord ?? info.texCoord ?? 0;
+      if (!int(uv) || uv < 0) fail("Jeu d'UV invalide");
+      return {image: source, texCoord: uv, channels};
+    };
+    const materials = (doc.materials ?? []).map((m, index) => {
+      const p = m.pbrMetallicRoughness ?? {};
+      return {index, name: m.name ?? "Matériau " + index, alphaMode: m.alphaMode ?? "OPAQUE", doubleSided: m.doubleSided === true,
+        baseColorFactor: p.baseColorFactor ?? [1, 1, 1, 1], metallicFactor: p.metallicFactor ?? 1, roughnessFactor: p.roughnessFactor ?? 1,
+        maps: {"couleur de base": map(p.baseColorTexture, "RGBA ; RGB en sRGB"), "métal / rugosité": map(p.metallicRoughnessTexture, "G rugosité, B métal ; linéaire"),
+          "normales": map(m.normalTexture, "RGB ; linéaire"), "occlusion": map(m.occlusionTexture, "R ; linéaire"), "émission": map(m.emissiveTexture, "RGB en sRGB")}};
+    });
+    const missingUv = [];
+    (doc.meshes ?? []).forEach((mesh, mi) => (mesh.primitives ?? []).forEach((primitive, pi) => {
+      if (!("material" in primitive)) return;
+      const material = item(materials, primitive.material, "matériau");
+      for (const [name, mapping] of Object.entries(material.maps))
+        if (mapping && !("TEXCOORD_" + mapping.texCoord in (primitive.attributes ?? {}))) missingUv.push({mesh: mi, primitive: pi, map: name, texCoord: mapping.texCoord});
+    }));
+    return {images, materials, missingUv, extensionsRequired: doc.extensionsRequired ?? []};
+  }
+
+  return {probeImage, checkImage, readGlb, checkGlb, inspectMaterials};
+})();
+
+// ---- Page. Nothing below runs outside a browser.
+if (typeof document !== "undefined") (async () => {
+  const $ = id => document.getElementById(id);
+  const element = (tag, text, className) => { const node = document.createElement(tag); if (text != null) node.textContent = text; if (className) node.className = className; return node; };
+  const size = bytes => bytes < 1024 ? bytes + " o" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " Kio" : (bytes / 1048576).toFixed(1) + " Mio";
+  const number = value => value.toLocaleString("fr-FR");
+  const hex = async bytes => crypto.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") : null;
+  const canvas = $("preview"), ctx = canvas.getContext("2d");
+  let vertices = new Float32Array(0), angle = .6, pitch = .3, zoom = 1, urls = [], sourceUrl = null, meshUrl = null, imageOk = false;
+
+  function render() {
+    ctx.fillStyle = "#111923"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!vertices.length) return;
+    const cy = Math.cos(angle), sy = Math.sin(angle), cp = Math.cos(pitch), sp = Math.sin(pitch), s = Math.min(canvas.width, canvas.height) * .38 * zoom;
+    ctx.fillStyle = "#8cc6fa";
+    for (let i = 0; i < vertices.length; i += 3) {
+      const x = vertices[i], y = vertices[i + 1], z = vertices[i + 2], a = x * cy - z * sy, b = x * sy + z * cy;
+      ctx.fillRect(canvas.width / 2 + a * s, canvas.height / 2 - (y * cp - b * sp) * s, 1.5, 1.5);
+    }
+  }
+  let drag = null;
+  canvas.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener("pointermove", e => { if (!drag) return; angle += (e.clientX - drag[0]) * .01; pitch += (e.clientY - drag[1]) * .01; drag = [e.clientX, e.clientY]; render(); });
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(name, () => drag = null);
+  canvas.addEventListener("wheel", e => { e.preventDefault(); zoom = Math.max(.2, Math.min(5, zoom * Math.exp(-e.deltaY * .001))); render(); }, {passive: false});
+
+  // Check, preview and inspect one GLB, wherever it comes from (a local file or a finished job).
+  async function show(bytes, label) {
+    for (const url of urls) URL.revokeObjectURL(url);
+    urls = []; vertices = new Float32Array(0);
+    $("report").hidden = false; $("glbFacts").replaceChildren(); $("materials").replaceChildren(); $("maps").replaceChildren();
+    let model;
+    try { model = W3D.checkGlb(bytes); }
+    catch (error) {
+      render();
+      $("glbVerdict").textContent = "Refusé : " + error.message; $("glbVerdict").className = "verdict bad";
+      $("previewStatus").textContent = label + " — fichier refusé, aucun aperçu.";
+      return false;
+    }
+    $("glbVerdict").textContent = "Structure valide"; $("glbVerdict").className = "verdict ok";
+    const total = model.vertices, step = Math.max(1, Math.ceil(total / 60000)), points = [];
+    for (const cloud of model.clouds) for (let i = 0; i < cloud.length; i += 3 * step) points.push(cloud[i], cloud[i + 1], cloud[i + 2]);
+    const extent = Math.max(...model.high.map((value, axis) => value - model.low[axis])) || 1;
+    vertices = Float32Array.from(points, (value, i) => (value - (model.low[i % 3] + model.high[i % 3]) / 2) / extent * 2);
+    render();
+    $("previewStatus").textContent = label + " — " + number(vertices.length / 3) + " points affichés sur " + number(total) + " sommets. Glisser pour tourner, molette pour zoomer.";
+    const digest = await hex(bytes);
+    const facts = [["Taille", size(model.bytes)], ["Primitives", number(model.primitives)], ["Sommets", number(model.vertices)], ["Triangles", number(model.triangles)],
+      ["Dimensions", model.high.map((value, axis) => (value - model.low[axis]).toFixed(3)).join(" × ")], ["Textures intégrées", number(model.images.length)]];
+    if (digest) facts.push(["SHA-256", digest]);
+    $("glbFacts").append(...facts.map(([name, value]) => { const row = element("li"); row.append(element("span", name + " : ", "muted"), value); return row; }));
+    try {
+      const pbr = W3D.inspectMaterials(model.doc, model.binary);
+      if (!pbr.materials.length) $("materials").append(element("li", "Aucun matériau déclaré."));
+      for (const m of pbr.materials) {
+        const used = Object.entries(m.maps).filter(([, mapping]) => mapping).map(([name, mapping]) => name + " → texture " + mapping.image + " (UV " + mapping.texCoord + ")");
+        const row = element("li"); row.append(element("strong", m.name), element("div", "Couleur " + m.baseColorFactor.join(", ") + " · métal " + m.metallicFactor + " · rugosité " + m.roughnessFactor + " · " + m.alphaMode + (m.doubleSided ? " · double face" : ""), "muted"),
+          element("div", used.length ? used.join(" ; ") : "Aucune texture liée"));
+        $("materials").append(row);
+      }
+      for (const miss of pbr.missingUv) $("materials").append(element("li", "UV manquants : maillage " + miss.mesh + ", primitive " + miss.primitive + ", " + miss.map + " attend TEXCOORD_" + miss.texCoord, "bad"));
+      if (pbr.extensionsRequired.length) $("materials").append(element("li", "Extensions requises : " + pbr.extensionsRequired.join(", ")));
+      for (const image of pbr.images) {
+        const url = URL.createObjectURL(new Blob([image.data], {type: image.mime})); urls.push(url);
+        const name = "texture-" + String(image.index).padStart(3, "0") + "." + image.ext, card = element("div", null, "map"), picture = element("img"), link = element("a", "Enregistrer " + name);
+        picture.src = url; picture.alt = "Texture " + image.index; link.href = url; link.download = name;
+        card.append(picture, element("div", image.mime + " · " + size(image.data.length), "muted"), link);
+        $("maps").append(card);
+      }
+    } catch (error) { $("materials").append(element("li", "Matériaux illisibles : " + error.message, "bad")); }
+    return true;
+  }
+
+  $("glb").addEventListener("change", async () => {
+    const file = $("glb").files[0]; if (!file) return;
+    $("download").hidden = true;
+    await show(new Uint8Array(await file.arrayBuffer()), file.name);
+  });
+
+  // ---- Local engine: only when this page is served by `python -m warlike_i3d.web` on this machine.
+  const fromEngine = location.protocol === "http:" && location.hostname === "127.0.0.1";
+  const key = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (fromEngine && key) { sessionStorage.setItem("w3d.token", key); history.replaceState(null, "", location.pathname); }
+  const token = fromEngine ? sessionStorage.getItem("w3d.token") || "" : "";
+  const engine = fromEngine && !!token;
+  $("mode").textContent = engine ? "MOTEUR LOCAL · EXPÉRIMENTAL" : "DANS LE NAVIGATEUR · EXPÉRIMENTAL";
+  $("engineOn").hidden = !engine; $("engineOff").hidden = engine;
+  // Without the key this may be the engine opened by its bare address, or any local static server.
+  if (fromEngine && !token) $("engineNote").textContent += " Si l'espace local tourne déjà, ouvre l'adresse complète affichée dans son terminal : elle contient la clé de la session.";
+
+  $("file").addEventListener("change", async () => {
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    const file = $("file").files[0]; imageOk = false; $("source").hidden = true;
+    if (file) {
+      try {
+        const image = W3D.checkImage(new Uint8Array(await file.arrayBuffer()), file.name);
+        sourceUrl = URL.createObjectURL(file); $("source").src = sourceUrl; $("source").hidden = false; imageOk = true;
+        $("imageVerdict").textContent = image.format.toUpperCase() + " · " + image.width + " × " + image.height + " px · " + size(file.size) + " — acceptée." + (engine ? "" : " La génération demande le moteur local.");
+        $("imageVerdict").className = "ok";
+      } catch (error) { $("imageVerdict").textContent = "Refusée : " + error.message; $("imageVerdict").className = "bad"; }
+    }
+    $("generate").disabled = !imageOk || !engine;
+  });
+
+  if (!engine) { render(); return; }
+  let current = null, awaiting = null;
+  const get = path => fetch(path, {headers: {"X-W3D-Token": token}});
+  async function post(path, options = {}) {
+    const response = await fetch(path, {method: "POST", ...options, headers: {"X-W3D-Token": token, ...options.headers}}), data = await response.json();
+    if (!response.ok) throw Error(data.error);
+    return data;
+  }
+  async function open(id) {
+    const response = await get("/api/jobs/" + id + "/mesh.glb"); if (!response.ok) throw Error("GLB indisponible");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!await show(bytes, "Tâche " + id.slice(0, 8))) return;
+    if (meshUrl) URL.revokeObjectURL(meshUrl);
+    meshUrl = URL.createObjectURL(new Blob([bytes], {type: "model/gltf-binary"})); $("download").href = meshUrl; $("download").hidden = false;
+  }
+  async function refresh() {
+    const response = await get("/api/jobs"), data = await response.json(); if (!response.ok) throw Error(data.error);
+    const box = $("jobs"); box.replaceChildren();
+    for (const job of data.jobs.slice().reverse()) {
+      const row = element("div", null, "job"); row.append(element("span", job.id.slice(0, 8) + " · " + job.state + (job.error ? " · " + job.error : "")));
+      if (job.state === "completed" || ["queued", "running"].includes(job.state)) {
+        const button = element("button", job.state === "completed" ? "Afficher" : "Annuler", "quiet");
+        button.addEventListener("click", async () => {
+          try { if (job.state === "completed") { await open(job.id); current = job.id; } else await post("/api/cancel/" + job.id); await refresh(); }
+          catch (error) { $("status").textContent = error.message; }
+        });
+        row.append(button);
+      }
+      box.append(row);
+    }
+    const done = data.jobs.filter(job => job.state === "completed");
+    const latest = done.find(job => job.id === awaiting) || (current ? null : done.at(-1));
+    if (awaiting && data.jobs.some(job => job.id === awaiting && !job.active)) awaiting = null;
+    if (latest && latest.id !== current) { current = latest.id; try { await open(current); } catch (error) { $("previewStatus").textContent = error.message; } }
+  }
+  $("generate").addEventListener("click", async () => {
+    const file = $("file").files[0]; if (!file) return;
+    $("generate").disabled = true;
+    try {
+      const result = await post("/api/generate", {body: file, headers: {"X-Image-Extension": "." + file.name.split(".").pop(), "X-Device": $("device").value, "X-Resolution": $("resolution").value, "X-Texture": $("texture").value}});
+      $("status").textContent = "Tâche créée : " + result.id.slice(0, 8); awaiting = result.id; await refresh();
+    } catch (error) { $("status").textContent = error.message; }
+    finally { $("generate").disabled = !imageOk; }
+  });
+  try { await refresh(); setInterval(() => refresh().catch(error => { $("status").textContent = error.message; }), 2000); }
+  catch (error) { $("status").textContent = error.message; }
+  render();
+})();
+</script>
+</body>
+</html>

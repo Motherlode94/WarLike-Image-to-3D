@@ -6,7 +6,7 @@ Independent image-to-mesh production service for WarLike Modeliser, Asset Stores
 
 ## Quick start
 
-Python 3.11+ (standard library for catalog and structural checks; inference requires the upstream environment).
+Open [index.html](index.html) in a browser for the tools that need nothing installed. For the rest: Python 3.11+ (standard library for catalog and structural checks; inference requires the upstream environment).
 
 ```sh
 python -m unittest discover -s tests -v
@@ -24,6 +24,17 @@ Image validation → provider adapter → job workspace → mesh/texture output 
 Cloud-hosted UI and coordination are separate from Python/CUDA inference. Model weights stay outside Git. No deployment, paid GPU provisioning or external image transfer without owner approval.
 
 See [roadmap](docs/ROADMAP.md) and [provider catalog](warlike_i3d/catalog.py).
+
+## One page: index.html
+
+The whole interface is the single file [index.html](index.html): markup, style and code, with no other file to load. It works three ways:
+
+- **Published as a static site** (Cloudflare Pages serves the repository root) or **opened from disk**: check a source image, open a GLB to check its structure, preview its real vertices, list its PBR materials and save its embedded textures. Everything runs in the browser; no file is uploaded.
+- **Served by the local engine** (below): the same page, plus generation.
+
+Generation is never available on the published page: it needs the local engine. The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
+
+The page allows only its own script and style, by SHA-256, in a Content-Security-Policy it carries itself. After editing it, run `python scripts/seal_page.py`: it refreshes the two hashes and the copy shipped in the package (`warlike_i3d/ui/index.html`). CI fails if this was forgotten.
 
 ## Local graphical workspace
 
