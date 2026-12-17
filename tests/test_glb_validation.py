@@ -2,7 +2,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from support import TRIANGLE, pack_glb, textured_glb
+from support import QUAD, TRIANGLE, mesh_glb, pack_glb, textured_glb
 from warlike_i3d.materials import read_glb
 from warlike_i3d.triposr import validate_glb
 
@@ -47,6 +47,22 @@ class GlbValidationTests(unittest.TestCase):
         self.refused(textured_glb(((0, 0, 0), (float("inf"), 0, 0), (0, 1, 0))), "Non-finite")
         self.refused(textured_glb(((1, 2, 3),) * 3), "Degenerate bounds")
         self.refused(textured_glb(edit=lambda doc: doc["accessors"][1].update(count=0)), "Empty index buffer")
+
+    def test_indices_must_point_at_real_vertices(self):
+        positions, indices, uvs = QUAD
+        for index_type in (5121, 5123, 5125):
+            evidence = self.check(mesh_glb(positions, indices, uvs=uvs, index_type=index_type))
+            self.assertEqual((evidence["vertices"], evidence["triangles"]), (4, 2))
+        self.refused(mesh_glb(positions, (0, 1, 2, 0, 2, 4)), "beyond the vertex buffer")
+        self.refused(mesh_glb(positions, indices, edit=lambda doc: doc["accessors"][1].update(componentType=5126)), "unsigned integer")
+        self.refused(mesh_glb(positions, indices, edit=lambda doc: doc["accessors"][1].update(type="VEC3")), "unsigned integer")
+        self.refused(mesh_glb(positions, indices, edit=lambda doc: doc["accessors"][1].update(count=60000)), "Indices outside BIN")
+        self.refused(mesh_glb(positions, indices, edit=lambda doc: doc["accessors"][1].pop("bufferView")), "Compressed or sparse")
+
+    def test_triangles_are_counted_for_triangle_primitives_only(self):
+        self.assertEqual(self.check(textured_glb())["triangles"], 1)
+        points = mesh_glb(*QUAD[:2], edit=lambda doc: doc["meshes"][0]["primitives"][0].update(mode=0))
+        self.assertEqual(self.check(points)["triangles"], 0)
 
     def test_textures_must_be_embedded_images(self):
         self.refused(textured_glb(edit=lambda doc: doc.update(images=[], textures=[])), "No texture atlas")

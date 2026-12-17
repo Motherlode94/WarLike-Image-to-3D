@@ -51,3 +51,43 @@ def textured_glb(positions=TRIANGLE, *, edit=None, binary_edit=None):
     if binary_edit:
         binary = binary_edit(binary)
     return pack_glb(doc, binary)
+
+def colour_png(width, height, pixel):
+    """RGBA PNG whose pixel (x, y) is pixel(x, y) -> (r, g, b, a)."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\x00" + b"".join(bytes(pixel(x, y)) for x in range(width)) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+INDEX_FORMATS = {5121: "B", 5123: "H", 5125: "I"}
+
+def mesh_glb(positions, indices, *, uvs=None, image=None, index_type=5125, node=None, edit=None):
+    """An indexed, optionally UV-mapped mesh with one embedded texture, under one scene node."""
+    image = image or png()
+    blocks = [b"".join(struct.pack("<3f", *p) for p in positions),
+              b"".join(struct.pack("<" + INDEX_FORMATS[index_type], i) for i in indices)]
+    if uvs is not None:
+        blocks.append(b"".join(struct.pack("<2f", *uv) for uv in uvs))
+    blocks.append(image)
+    views, binary = [], b""
+    for block in blocks:
+        binary += b"\x00" * (-len(binary) % 4)
+        views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(block)})
+        binary += block
+    attributes = {"POSITION": 0}
+    accessors = [{"bufferView": 0, "componentType": 5126, "count": len(positions), "type": "VEC3"},
+                 {"bufferView": 1, "componentType": index_type, "count": len(indices), "type": "SCALAR"}]
+    if uvs is not None:
+        attributes["TEXCOORD_0"] = 2
+        accessors.append({"bufferView": 2, "componentType": 5126, "count": len(uvs), "type": "VEC2"})
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, **(node or {})}],
+           "buffers": [{"byteLength": len(binary)}], "bufferViews": views, "accessors": accessors,
+           "images": [{"bufferView": len(views) - 1, "mimeType": "image/png"}], "textures": [{"source": 0}],
+           "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+           "meshes": [{"primitives": [{"attributes": attributes, "indices": 1, "material": 0}]}]}
+    if edit:
+        edit(doc)
+    return pack_glb(doc, binary)
+
+QUAD = (((-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)), (0, 1, 2, 0, 2, 3), ((0, 1), (1, 1), (1, 0), (0, 0)))

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from support import TRIANGLE, jpeg_header, pack_glb, png, textured_glb, webp_header
+from support import QUAD, TRIANGLE, jpeg_header, mesh_glb, pack_glb, png, textured_glb, webp_header
 from warlike_i3d import page
 from warlike_i3d.images import check_image
 from warlike_i3d.materials import inspect
@@ -81,6 +81,15 @@ class PageAgreesWithPythonTests(unittest.TestCase):
             "external-image": textured_glb(edit=lambda doc: doc["images"][0].update(uri="a.png")),
             "wrong-mime": textured_glb(edit=lambda doc: doc["images"][0].update(mimeType="image/jpeg")),
             "external-buffer": textured_glb(edit=lambda doc: doc["buffers"][0].update(uri="mesh.bin")),
+            "quad-u8": mesh_glb(*QUAD[:2], uvs=QUAD[2], index_type=5121),
+            "quad-u16": mesh_glb(*QUAD[:2], uvs=QUAD[2], index_type=5123),
+            "quad-u32": mesh_glb(*QUAD[:2], uvs=QUAD[2], node={"rotation": [0, 0.7071068, 0, 0.7071068], "scale": [2, 2, 2]}),
+            "index-beyond": mesh_glb(QUAD[0], (0, 1, 2, 0, 2, 4)),
+            "index-float": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].update(componentType=5126)),
+            "index-vector": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].update(type="VEC3")),
+            "index-outside": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].update(count=60000)),
+            "index-compressed": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].pop("bufferView")),
+            "points-mode": mesh_glb(*QUAD[:2], edit=lambda doc: doc["meshes"][0]["primitives"][0].update(mode=0)),
             "list": pack_glb([], b"\x00" * 4),
             "bad-primitive": pack_glb({"meshes": [{"primitives": [3]}], "images": [{}], "textures": [{}], "buffers": [{"byteLength": 4}]}, b"\x00" * 4),
             "truncated": textured_glb()[:-8],
@@ -100,11 +109,21 @@ class PageAgreesWithPythonTests(unittest.TestCase):
             self.assertEqual(verdict["ok"], expected is not None, f"{path.stem}: page says {verdict}, Python says {expected}")
             if expected:
                 accepted.append(path.stem)
-                self.assertEqual((verdict["bytes"], verdict["primitives"], verdict["vertices"]), (expected["bytes"], expected["primitives"], expected["vertices"]))
+                self.assertEqual((verdict["bytes"], verdict["primitives"], verdict["vertices"], verdict["triangles"]),
+                                 (expected["bytes"], expected["primitives"], expected["vertices"], expected["triangles"]))
                 materials = inspect(path)
                 self.assertEqual(verdict["images"], [[image["file"].rsplit(".", 1)[1], image["bytes"]] for image in materials["images"]])
                 self.assertEqual((verdict["materials"], verdict["missingUv"]), (len(materials["materials"]), len(materials["missing_uv"])))
-        self.assertEqual(accepted, ["valid", "interleaved", "no-uv"])
+        self.assertEqual(accepted, ["valid", "interleaved", "no-uv", "quad-u8", "quad-u16", "quad-u32", "points-mode"])
+        scenes = {path.stem: verdict["scene"] for path, verdict in results if verdict["ok"]}
+        # What the preview will draw: UVs and texture found, node transform applied to the bounds.
+        self.assertEqual(scenes["quad-u16"], {"draws": 1, "textured": 1, "triangles": 2, "low": [-1, -1, 0], "high": [1, 1, 0]})
+        rotated = scenes["quad-u32"]
+        self.assertEqual((rotated["draws"], rotated["textured"]), (1, 1))
+        for got, want in zip(rotated["low"] + rotated["high"], [0, -2, -2, 0, 2, 2]):
+            self.assertAlmostEqual(got, want, places=4)
+        self.assertEqual(scenes["valid"]["textured"], 0, "no UVs: drawn without texture")
+        self.assertEqual(scenes["points-mode"]["triangles"], 0)
 
     def test_image_verdicts_match(self):
         cases = [("ok.png", png(5, 3)), ("ok.jpg", jpeg_header(640, 480)), ("ok.JPEG", jpeg_header(8, 8)), ("ok.webp", webp_header(300, 200)),
