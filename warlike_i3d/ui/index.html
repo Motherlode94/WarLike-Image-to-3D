@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mRDn80I0OhVSNXTcLZk8z+zldHraF+9GPbrjLVbWKYU='; style-src 'sha256-lZ821qXIxU1LYXN00j24H6cEi0zwp1+zo1bCUnjEh1c='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-utKi83iJSElzYZvT3edRzQzFxI3b9OBpr/3/SXIJ1fA='; style-src 'sha256-lZ821qXIxU1LYXN00j24H6cEi0zwp1+zo1bCUnjEh1c='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="W3D — WarLike Image to 3D : contrôle, aperçu et matériaux d'un modèle GLB dans le navigateur ; génération sur ta machine.">
 <title>W3D — WarLike Image to 3D</title>
 <style>
@@ -64,9 +64,9 @@ body.dropping main{outline:2px dashed #75b5fa;outline-offset:-6px}
 <h2>02 / Modèle</h2>
 <canvas id="preview" width="900" height="560" tabindex="0" aria-label="Aperçu 3D interactif du modèle : flèches pour tourner, plus et moins pour zoomer"></canvas>
 <div class="views" role="group" aria-label="Affichage du modèle">
-<button type="button" data-view="texture" aria-pressed="true">Texturé</button><button type="button" data-view="solid" aria-pressed="false">Matière</button><button type="button" data-view="points" aria-pressed="false">Points</button><button type="button" id="resetView">Recentrer</button>
+<button type="button" data-view="pbr" aria-pressed="true">Rendu</button><button type="button" data-view="texture" aria-pressed="false">Couleur</button><button type="button" data-view="solid" aria-pressed="false">Forme</button><button type="button" data-view="points" aria-pressed="false">Points</button><button type="button" id="resetView">Recentrer</button>
 </div>
-<p id="previewStatus" role="status">Aucun modèle ouvert. L'aperçu dessine la géométrie et la texture de couleur réelles du fichier.</p>
+<p id="previewStatus" role="status">Aucun modèle ouvert. L'aperçu dessine la géométrie et les textures réelles du fichier.</p>
 <label class="pick">Ouvrir un fichier GLB<input id="glb" type="file" accept=".glb,model/gltf-binary"></label>
 <p class="muted">Tu peux aussi déposer une image ou un GLB n'importe où sur la page.</p>
 <a id="download" hidden download="mesh.glb">Exporter le GLB généré</a>
@@ -74,7 +74,7 @@ body.dropping main{outline:2px dashed #75b5fa;outline-offset:-6px}
 <h2>Contrôle du fichier</h2>
 <p class="verdict" id="glbVerdict"></p>
 <ul id="glbFacts"></ul>
-<p class="muted">Contrôle de structure uniquement : ni conformité glTF complète, ni qualité visuelle. L'aperçu n'affiche que la couleur de base, sans métal, rugosité ni normales.</p>
+<p class="muted">Contrôle de structure uniquement : ni conformité glTF complète, ni qualité visuelle. Le rendu applique couleur, métal, rugosité, normales, occlusion et émission sous un éclairage fixe : un aperçu, pas le rendu d'un moteur de jeu (ni reflets d'environnement, ni transparence, ni animation).</p>
 <a id="reportLink" download="rapport-w3d.json">Enregistrer le rapport (JSON)</a>
 <h2>Matériaux et textures</h2>
 <ul id="materials"></ul>
@@ -279,18 +279,28 @@ const W3D = (() => {
   // its base-colour texture and factor. Nothing here changes the verdict of checkGlb.
   function scene(model) {
     const {doc, binary} = model, draws = [];
-    const material = primitive => {
-      const m = int(primitive.material) ? (doc.materials ?? [])[primitive.material] ?? {} : {}, p = m.pbrMetallicRoughness ?? {}, info = p.baseColorTexture;
-      const texture = info && int(info.index) ? (doc.textures ?? [])[info.index] : null;
-      const image = texture ? texture.extensions?.EXT_texture_webp?.source ?? texture.source : null;
-      const factor = Array.isArray(p.baseColorFactor) && p.baseColorFactor.length === 4 && p.baseColorFactor.every(Number.isFinite) ? p.baseColorFactor : [1, 1, 1, 1];
-      return {factor, image: int(image) && image >= 0 && image < model.images.length ? image : null, texCoord: int(info?.texCoord) ? info.texCoord : 0};
+    const numbers = (value, length, fallback) => Array.isArray(value) && value.length === length && value.every(Number.isFinite) ? value : fallback;
+    const scalar = (value, fallback, low = 0, high = 1) => Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
+    const material = (primitive, uv) => {
+      const m = int(primitive.material) ? (doc.materials ?? [])[primitive.material] ?? {} : {}, p = m.pbrMetallicRoughness ?? {};
+      // A map is kept only if its image exists and the mesh carries the UV set it asks for (set 0 or 1).
+      const map = info => {
+        if (!info || typeof info !== "object" || !int(info.index)) return null;
+        const texture = (doc.textures ?? [])[info.index], image = texture ? texture.extensions?.EXT_texture_webp?.source ?? texture.source : null;
+        const set = int(info.texCoord) ? info.texCoord : 0;
+        return int(image) && image >= 0 && image < model.images.length && uv[set] ? {image, set} : null;
+      };
+      const maps = {base: map(p.baseColorTexture), metallicRoughness: map(p.metallicRoughnessTexture), normal: map(m.normalTexture), occlusion: map(m.occlusionTexture), emissive: map(m.emissiveTexture)};
+      return {maps, factor: numbers(p.baseColorFactor, 4, [1, 1, 1, 1]), metallic: scalar(p.metallicFactor, 1), roughness: scalar(p.roughnessFactor, 1),
+        emissiveFactor: numbers(m.emissiveFactor, 3, [0, 0, 0]), normalScale: scalar(m.normalTexture?.scale, 1, -10, 10), occlusionStrength: scalar(m.occlusionTexture?.strength, 1),
+        alphaMode: ["MASK", "BLEND"].includes(m.alphaMode) ? m.alphaMode : "OPAQUE", alphaCutoff: scalar(m.alphaCutoff, .5),
+        image: maps.base ? maps.base.image : null, uvs: maps.base ? uv[maps.base.set] : null};
     };
     const add = (meshIndex, matrix) => (model.parts[meshIndex] ?? []).forEach(part => {
-      const count = part.positions.length / 3, look = material(part.primitive), attributes = part.primitive.attributes;
-      draws.push({matrix, positions: part.positions, indices: part.indices, triangles: (part.primitive.mode ?? 4) === 4, ...look,
-        normals: "NORMAL" in attributes ? attribute(doc, binary, attributes.NORMAL, "VEC3", 3, count) : null,
-        uvs: "TEXCOORD_" + look.texCoord in attributes ? attribute(doc, binary, attributes["TEXCOORD_" + look.texCoord], "VEC2", 2, count) : null});
+      const count = part.positions.length / 3, attributes = part.primitive.attributes;
+      const uv = [0, 1].map(set => "TEXCOORD_" + set in attributes ? attribute(doc, binary, attributes["TEXCOORD_" + set], "VEC2", 2, count) : null);
+      draws.push({matrix, positions: part.positions, indices: part.indices, triangles: (part.primitive.mode ?? 4) === 4, uv, ...material(part.primitive, uv),
+        normals: "NORMAL" in attributes ? attribute(doc, binary, attributes.NORMAL, "VEC3", 3, count) : null});
     });
     const nodes = Array.isArray(doc.nodes) ? doc.nodes : [], seen = new Set();
     const visit = (index, parent) => {
@@ -369,10 +379,15 @@ const W3D = (() => {
       if (!int(uv) || uv < 0) fail("Jeu d'UV invalide");
       return {image: source, texCoord: uv, channels};
     };
+    const scalar = (value, label, low = 0, high = 1) => typeof value === "number" && Number.isFinite(value) && value >= low && value <= high ? value : fail("Valeur invalide : " + label);
+    const vector = (value, length, label) => Array.isArray(value) && value.length === length ? value.map(x => scalar(x, label)) : fail("Valeur invalide : " + label);
     const materials = (doc.materials ?? []).map((m, index) => {
-      const p = m.pbrMetallicRoughness ?? {};
-      return {index, name: m.name ?? "Matériau " + index, alphaMode: m.alphaMode ?? "OPAQUE", doubleSided: m.doubleSided === true,
-        baseColorFactor: p.baseColorFactor ?? [1, 1, 1, 1], metallicFactor: p.metallicFactor ?? 1, roughnessFactor: p.roughnessFactor ?? 1,
+      const p = m.pbrMetallicRoughness ?? {}, alphaMode = m.alphaMode ?? "OPAQUE";
+      if (!["OPAQUE", "MASK", "BLEND"].includes(alphaMode)) fail("Mode alpha invalide");
+      return {index, name: m.name ?? "Matériau " + index, alphaMode, alphaCutoff: scalar(m.alphaCutoff ?? .5, "seuil alpha", 0, Infinity), doubleSided: m.doubleSided === true,
+        baseColorFactor: vector(p.baseColorFactor ?? [1, 1, 1, 1], 4, "couleur de base"), metallicFactor: scalar(p.metallicFactor ?? 1, "métal"), roughnessFactor: scalar(p.roughnessFactor ?? 1, "rugosité"),
+        emissiveFactor: vector(m.emissiveFactor ?? [0, 0, 0], 3, "émission"), normalScale: scalar(m.normalTexture?.scale ?? 1, "échelle des normales", -Infinity, Infinity),
+        occlusionStrength: scalar(m.occlusionTexture?.strength ?? 1, "force de l'occlusion"),
         maps: {"couleur de base": map(p.baseColorTexture, "RGBA ; RGB en sRGB"), "métal / rugosité": map(p.metallicRoughnessTexture, "G rugosité, B métal ; linéaire"),
           "normales": map(m.normalTexture, "RGB ; linéaire"), "occlusion": map(m.occlusionTexture, "R ; linéaire"), "émission": map(m.emissiveTexture, "RGB en sRGB")}};
     });
@@ -396,33 +411,84 @@ if (typeof document !== "undefined") (async () => {
   const size = bytes => bytes < 1024 ? bytes + " o" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " Kio" : (bytes / 1048576).toFixed(1) + " Mio";
   const number = value => value.toLocaleString("fr-FR");
   const hex = async bytes => crypto.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") : null;
-  const canvas = $("preview");
+  const canvas = $("preview"), MAP_NAMES = {base: "couleur", metallicRoughness: "métal/rugosité", normal: "normales", occlusion: "occlusion", emissive: "émission"};
   let urls = [], sourceUrl = null, meshUrl = null, reportUrl = null, sourceFile = null;
 
   // ---- Preview: the file's own triangles, lit, with its base-colour texture (WebGL 2).
   // Where WebGL 2 is missing, the same view falls back to a cloud of the real vertices.
   const viewer = (() => {
     const gl = canvas.getContext("webgl2", {antialias: true, alpha: false}), flat = gl ? null : canvas.getContext("2d");
-    let items = [], cloud = new Float32Array(0), fit = W3D.multiply([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-    let mode = "texture", angle = .6, pitch = .3, zoom = 1, program = null, uniform = {};
+    let items = [], loaded = new Map(), cloud = new Float32Array(0), fit = W3D.multiply([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    let mode = "pbr", angle = .6, pitch = .3, zoom = 1, program = null, uniform = {}, blank = null;
+    const MAPS = ["base", "metallicRoughness", "normal", "occlusion", "emissive"], SAMPLERS = ["uBase", "uMr", "uNormal", "uOcclusion", "uEmissive"];
     if (gl) {
       const compile = (type, source) => { const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader); return shader; };
       program = gl.createProgram();
       gl.attachShader(program, compile(gl.VERTEX_SHADER, `#version 300 es
-        layout(location=0) in vec3 aPosition; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
-        uniform mat4 uMvp, uView; uniform float uPoint; out vec3 vNormal; out vec2 vUv;
-        void main() { vNormal = mat3(uView) * aNormal; vUv = aUv; gl_Position = uMvp * vec4(aPosition, 1.0); gl_PointSize = uPoint; }`));
-      gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `#version 300 es
-        precision mediump float;
-        in vec3 vNormal; in vec2 vUv; uniform sampler2D uTexture; uniform vec4 uFactor; uniform float uTextured, uLit; out vec4 colour;
+        layout(location=0) in vec3 aPosition; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv0; layout(location=3) in vec2 aUv1;
+        uniform mat4 uMvp, uView; uniform float uPoint; out vec3 vNormal, vPosition; out vec2 vUv0, vUv1;
         void main() {
-          vec4 base = uFactor * mix(vec4(1.0), texture(uTexture, vUv), uTextured);
-          float light = mix(1.0, 0.32 + 0.68 * abs(normalize(vNormal).z), uLit);
-          colour = vec4(base.rgb * light, 1.0);
+          vNormal = mat3(uView) * aNormal; vPosition = (uView * vec4(aPosition, 1.0)).xyz; vUv0 = aUv0; vUv1 = aUv1;
+          gl_Position = uMvp * vec4(aPosition, 1.0); gl_PointSize = uPoint;
+        }`));
+      // uMode: 0 points, 1 shape (plain grey), 2 base colour, 3 metallic-roughness rendering.
+      // uHas / uSet: per map (base, metallic-roughness, normal, occlusion, emissive), presence and UV set.
+      gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float;
+        in vec3 vNormal, vPosition; in vec2 vUv0, vUv1;
+        uniform sampler2D uBase, uMr, uNormal, uOcclusion, uEmissive;
+        uniform float uHas[5], uSet[5];
+        uniform vec4 uFactor; uniform vec3 uEmissiveFactor; uniform float uMetallic, uRoughness, uNormalScale, uOcclusionStrength, uCutoff; uniform int uMode;
+        out vec4 colour;
+        vec2 uv(int i) { return mix(vUv0, vUv1, uSet[i]); }
+        vec3 encode(vec3 c) { return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
+        vec3 tone(vec3 c) { return (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); }
+        vec3 shade(vec3 n, vec3 v, vec3 l, vec3 radiance, vec3 diffuse, vec3 f0, float rough) {
+          vec3 h = normalize(l + v);
+          float nl = max(dot(n, l), 0.0), nv = max(dot(n, v), 1e-4), nh = max(dot(n, h), 0.0), a = rough * rough, a2 = a * a;
+          float d = a2 / (3.14159265 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0)), k = (rough + 1.0) * (rough + 1.0) / 8.0;
+          float g = (nl / (nl * (1.0 - k) + k)) * (nv / (nv * (1.0 - k) + k));
+          vec3 f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+          return ((1.0 - f) * diffuse / 3.14159265 + d * g * f / max(4.0 * nl * nv, 1e-4)) * radiance * nl;
+        }
+        void main() {
+          if (uMode == 0) { colour = vec4(0.55, 0.78, 0.98, 1.0); return; }
+          vec3 n = normalize(vNormal);
+          if (!gl_FrontFacing) n = -n;
+          vec3 flat_n = n;
+          if (uMode == 1) { colour = vec4(encode(vec3(0.6) * (0.25 + 0.75 * abs(n.z))), 1.0); return; }
+          vec4 base = uFactor * mix(vec4(1.0), texture(uBase, uv(0)), uHas[0]);
+          if (uCutoff >= 0.0 && base.a < uCutoff) discard;
+          if (uMode == 2) { colour = vec4(encode(base.rgb * (0.3 + 0.7 * abs(n.z))), 1.0); return; }
+          if (uHas[2] > 0.5) {
+            // Tangent frame from screen-space derivatives: no tangent attribute needed.
+            vec2 t = uv(2); vec3 dp1 = dFdx(vPosition), dp2 = dFdy(vPosition); vec2 d1 = dFdx(t), d2 = dFdy(t);
+            vec3 p2 = cross(dp2, n), p1 = cross(n, dp1), tangent = p2 * d1.x + p1 * d2.x, bitangent = p2 * d1.y + p1 * d2.y;
+            float scale = max(dot(tangent, tangent), dot(bitangent, bitangent));
+            if (scale > 0.0) {
+              vec3 m = texture(uNormal, t).xyz * 2.0 - 1.0; m.xy *= uNormalScale;
+              n = normalize(mat3(tangent * inversesqrt(scale), bitangent * inversesqrt(scale), n) * m);
+            }
+          }
+          vec4 mr = mix(vec4(1.0), texture(uMr, uv(1)), uHas[1]);
+          float rough = clamp(uRoughness * mr.g, 0.045, 1.0), metal = clamp(uMetallic * mr.b, 0.0, 1.0);
+          float ao = mix(1.0, texture(uOcclusion, uv(3)).r, uHas[3] * uOcclusionStrength);
+          vec3 diffuse = base.rgb * (1.0 - metal), f0 = mix(vec3(0.04), base.rgb, metal), v = normalize(-vPosition);
+          vec3 lit = shade(n, v, normalize(vec3(0.45, 0.65, 0.62)), vec3(3.0), diffuse, f0, rough)
+                   + shade(n, v, normalize(vec3(-0.7, 0.15, 0.55)), vec3(0.9, 0.95, 1.1), diffuse, f0, rough);
+          // Fixed studio ambient standing in for an environment map: sky above, dim ground below.
+          vec3 sky = mix(vec3(0.07, 0.07, 0.09), vec3(0.42, 0.46, 0.55), n.y * 0.5 + 0.5);
+          vec3 reflected = mix(vec3(0.07, 0.07, 0.09), vec3(0.42, 0.46, 0.55), reflect(-v, n).y * 0.5 + 0.5);
+          vec3 fresnel = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+          lit += (diffuse * sky + fresnel * reflected * (1.0 - rough * 0.7)) * ao;
+          lit += uEmissiveFactor * mix(vec3(1.0), texture(uEmissive, uv(4)).rgb, uHas[4]);
+          colour = vec4(encode(tone(lit)), 1.0);
         }`));
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error("Aperçu 3D indisponible : " + gl.getProgramInfoLog(program));
-      for (const name of ["uMvp", "uView", "uPoint", "uTexture", "uFactor", "uTextured", "uLit"]) uniform[name] = gl.getUniformLocation(program, name);
+      for (const name of ["uMvp", "uView", "uPoint", "uBase", "uMr", "uNormal", "uOcclusion", "uEmissive", "uHas", "uSet", "uFactor", "uEmissiveFactor", "uMetallic", "uRoughness", "uNormalScale", "uOcclusionStrength", "uCutoff", "uMode"]) uniform[name] = gl.getUniformLocation(program, name);
+      // Bound wherever a material has no map, so every sampler always reads a valid texture.
+      blank = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, blank); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
     }
     const rotation = () => {
       const cy = Math.cos(angle), sy = Math.sin(angle), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -450,10 +516,14 @@ if (typeof document !== "undefined") (async () => {
         const world = W3D.multiply(fit, entry.matrix), points = mode === "points" || !entry.triangles;
         gl.uniformMatrix4fv(uniform.uMvp, false, W3D.multiply(projection, W3D.multiply(view, world)));
         gl.uniformMatrix4fv(uniform.uView, false, W3D.multiply(view, world));
-        const textured = mode === "texture" && !points && entry.texture && entry.texture.ready && entry.hasUv;
-        gl.uniform1f(uniform.uTextured, textured ? 1 : 0); gl.uniform1f(uniform.uLit, points ? 0 : 1); gl.uniform1f(uniform.uPoint, 2);
-        gl.uniform4fv(uniform.uFactor, points ? [.55, .78, .98, 1] : mode === "texture" ? entry.factor : [.78, .8, .84, 1]);
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, textured ? entry.texture.handle : null); gl.uniform1i(uniform.uTexture, 0);
+        const look = entry.look, has = MAPS.map(name => look.maps[name] && entry.textures[name]?.ready ? 1 : 0);
+        gl.uniform1i(uniform.uMode, points ? 0 : mode === "solid" ? 1 : mode === "texture" ? 2 : 3); gl.uniform1f(uniform.uPoint, 2);
+        gl.uniform1fv(uniform.uHas, has); gl.uniform1fv(uniform.uSet, MAPS.map(name => look.maps[name]?.set ?? 0));
+        gl.uniform4fv(uniform.uFactor, look.factor); gl.uniform3fv(uniform.uEmissiveFactor, look.emissiveFactor);
+        gl.uniform1f(uniform.uMetallic, look.metallic); gl.uniform1f(uniform.uRoughness, look.roughness);
+        gl.uniform1f(uniform.uNormalScale, look.normalScale); gl.uniform1f(uniform.uOcclusionStrength, look.occlusionStrength);
+        gl.uniform1f(uniform.uCutoff, look.alphaMode === "MASK" ? look.alphaCutoff : -1);
+        MAPS.forEach((name, unit) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, has[unit] ? entry.textures[name].handle : blank); gl.uniform1i(uniform[SAMPLERS[unit]], unit); });
         gl.bindVertexArray(entry.vao);
         if (points) gl.drawArrays(gl.POINTS, 0, entry.count);
         else if (entry.indexed) gl.drawElements(gl.TRIANGLES, entry.length, gl.UNSIGNED_INT, 0);
@@ -462,8 +532,8 @@ if (typeof document !== "undefined") (async () => {
       gl.bindVertexArray(null);
     }
     function clear() {
-      if (gl) for (const entry of items) { gl.deleteVertexArray(entry.vao); entry.buffers.forEach(buffer => gl.deleteBuffer(buffer)); if (entry.texture) gl.deleteTexture(entry.texture.handle); }
-      items = []; cloud = new Float32Array(0); draw();
+      if (gl) { for (const entry of items) { gl.deleteVertexArray(entry.vao); entry.buffers.forEach(buffer => gl.deleteBuffer(buffer)); } for (const texture of loaded.values()) gl.deleteTexture(texture.handle); }
+      items = []; loaded = new Map(); cloud = new Float32Array(0); draw();
     }
     // Returns what is actually on screen, for the status line.
     function load(model) {
@@ -477,35 +547,38 @@ if (typeof document !== "undefined") (async () => {
         cloud = Float32Array.from(points); draw();
         return {webgl: false, points: cloud.length / 3, triangles: 0, textured: 0};
       }
-      const textures = new Map();
+      const generation = loaded, used = new Set();
+      // Colour maps are stored as sRGB so the shader reads linear light; data maps stay linear.
+      const texture = (image, srgb) => {
+        const key = image + (srgb ? ":srgb" : ":linear");
+        if (!generation.has(key)) {
+          const target = {handle: gl.createTexture(), ready: false}, source = model.images[image];
+          generation.set(key, target);
+          createImageBitmap(new Blob([source.data], {type: source.mime}), {colorSpaceConversion: "none", premultiplyAlpha: "none"}).then(bitmap => {
+            if (loaded !== generation) return;  // another model was opened meanwhile
+            gl.bindTexture(gl.TEXTURE_2D, target.handle); gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); gl.generateMipmap(gl.TEXTURE_2D);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); target.ready = true; draw();
+          }).catch(() => { target.failed = true; });
+        }
+        return generation.get(key);
+      };
       for (const d of draws) {
         const vao = gl.createVertexArray(), buffers = [];
         gl.bindVertexArray(vao);
         const feed = (location, data, size) => { const buffer = gl.createBuffer(); buffers.push(buffer); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(location); gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0); };
         feed(0, d.positions, 3);
         if (d.triangles) feed(1, d.normals ?? W3D.computeNormals(d.positions, d.indices), 3);
-        if (d.uvs) feed(2, d.uvs, 2);
+        d.uv.forEach((values, set) => { if (values) feed(2 + set, values, 2); });
         if (d.indices) { const buffer = gl.createBuffer(); buffers.push(buffer); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.indices, gl.STATIC_DRAW); }
-        let texture = null;
-        if (d.image != null && d.uvs) {
-          texture = textures.get(d.image);
-          if (!texture) {
-            texture = {handle: gl.createTexture(), ready: false}; textures.set(d.image, texture);
-            const image = model.images[d.image], target = texture;
-            createImageBitmap(new Blob([image.data], {type: image.mime})).then(bitmap => {
-              if (!items.some(entry => entry.texture === target)) return;  // another model was opened meanwhile
-              gl.bindTexture(gl.TEXTURE_2D, target.handle); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); gl.generateMipmap(gl.TEXTURE_2D);
-              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); target.ready = true; draw();
-            }).catch(() => { target.failed = true; });
-          }
-          textured++;
-        }
+        const textures = {};
+        for (const name of MAPS) if (d.maps[name]) { textures[name] = texture(d.maps[name].image, name === "base" || name === "emissive"); used.add(name); }
+        if (d.maps.base) textured++;
         const length = d.indices ? d.indices.length - d.indices.length % 3 : d.positions.length / 3 - d.positions.length / 3 % 3;
         if (d.triangles) triangles += length / 3;
-        items.push({vao, buffers, texture, hasUv: !!d.uvs, matrix: d.matrix, factor: d.factor, triangles: d.triangles, indexed: !!d.indices, length, count: d.positions.length / 3});
+        items.push({vao, buffers, textures, look: d, matrix: d.matrix, triangles: d.triangles, indexed: !!d.indices, length, count: d.positions.length / 3});
       }
       gl.bindVertexArray(null); draw();
-      return {webgl: true, triangles, textured, draws: draws.length};
+      return {webgl: true, triangles, textured, draws: draws.length, maps: MAPS.filter(name => used.has(name))};
     }
     canvas.addEventListener("webglcontextlost", event => event.preventDefault());
     let drag = null;
@@ -547,7 +620,7 @@ if (typeof document !== "undefined") (async () => {
     $("glbVerdict").textContent = "Structure valide"; $("glbVerdict").className = "verdict ok";
     const shown = viewer.load(model);
     $("previewStatus").textContent = label + " — " + (shown.webgl
-      ? number(shown.triangles) + " triangles dessinés" + (shown.textured ? ", avec la texture de couleur" : ", sans texture liée à des UV") + "."
+      ? number(shown.triangles) + " triangles dessinés" + (shown.maps.length ? ", cartes appliquées : " + shown.maps.map(name => MAP_NAMES[name]).join(", ") : ", sans texture liée à des UV") + "."
       : number(shown.points) + " sommets affichés en nuage de points (WebGL 2 indisponible).") + " Glisser ou flèches pour tourner, molette ou +/− pour zoomer.";
     const digest = await hex(bytes);
     const facts = [["Taille", size(model.bytes)], ["Primitives", number(model.primitives)], ["Sommets", number(model.vertices)], ["Triangles", number(model.triangles)],
