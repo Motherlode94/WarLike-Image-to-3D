@@ -32,7 +32,7 @@ The whole interface is the single file [index.html](index.html): markup, style a
 - **Published as a static site** (Cloudflare Pages serves the repository root) or **opened from disk**: check a source image, open or drop a GLB to check its structure, view it in 3D, list its PBR materials, save its embedded textures and save the inspection report as JSON. Everything runs in the browser; no file is uploaded.
 - **Served by the local engine** (below): the same page, plus generation.
 
-Generation is never available on the published page: it needs the local engine. The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
+Generation is never available on the published page: it needs the local engine. A "text to image" source is shown disabled and marked as coming soon: it does nothing yet (see the [roadmap](docs/ROADMAP.md)). The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
 
 The 3D view draws the file's own triangles with its scene transforms (WebGL 2; a cloud of the real vertices where WebGL 2 is missing). Four displays: rendering, base colour, shape, points. The rendering applies the glTF metallic-roughness material: base colour, metallic and roughness, normal, occlusion and emissive maps with their factors, alpha mask, UV sets 0 and 1, colour maps read as sRGB. It is lit by two fixed lights and a fixed sky/ground ambient, so it is a preview, not what an engine will show: no environment reflections or image-based lighting, no alpha blending (drawn opaque), no material extensions, texture transforms, sampler settings, skins or animations.
 
