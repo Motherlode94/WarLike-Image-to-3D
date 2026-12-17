@@ -32,9 +32,17 @@ def main():
     trellis.add_argument("--texture", type=int, choices=[512,1024,2048,4096], default=1024)
     trellis.add_argument("--triangles", type=int, default=100000)
     trellis.add_argument("--seed", type=int, default=42)
+    lod = commands.add_parser("optimize", help="Generate static mesh LODs using Blender")
+    lod.add_argument("source")
+    lod.add_argument("--output", required=True)
+    lod.add_argument("--blender", default="blender")
+    lod.add_argument("--ratios", nargs="+", type=float, default=[1,.5,.25,.1,.05])
     args = parser.parse_args()
     if args.command == "models":
         result = model_catalog()
+    elif args.command == "optimize":
+        from .lod import optimize
+        result = optimize(args.source, args.output, blender=args.blender, ratios=args.ratios)
     elif args.command == "generate-sf3d":
         from .sf3d import generate
         result = generate(args.image, args.output, args.upstream, args.weights, accept_license=args.accept_license,
