@@ -37,9 +37,15 @@ def main():
     lod.add_argument("--output", required=True)
     lod.add_argument("--blender", default="blender")
     lod.add_argument("--ratios", nargs="+", type=float, default=[1,.5,.25,.1,.05])
+    materials = commands.add_parser("materials", help="Inspect GLB PBR materials and optionally extract original textures")
+    materials.add_argument("source")
+    materials.add_argument("--output")
     args = parser.parse_args()
     if args.command == "models":
         result = model_catalog()
+    elif args.command == "materials":
+        from .materials import inspect
+        result = inspect(args.source, args.output)
     elif args.command == "optimize":
         from .lod import optimize
         result = optimize(args.source, args.output, blender=args.blender, ratios=args.ratios)
