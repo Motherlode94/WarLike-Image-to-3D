@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.4 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.5 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -36,3 +36,7 @@ Open http://127.0.0.1:8765/ in your browser. The service listens only on loopbac
 ## Stable Fast 3D
 
 An experimental opt-in local CLI adapter is available. See [installation and license requirements](docs/SF3D.md). The web workspace remains TripoSR-only. Actual inference and certification are pending.
+
+## TRELLIS.2
+
+Experimental local CLI on a dedicated Linux GPU host (24 GB-class VRAM). See [requirements, usage and limitations](docs/TRELLIS2.md). No GPU provisioning or remote API; the graphical workspace remains TripoSR-only. All generation backends await actual inference certification.
