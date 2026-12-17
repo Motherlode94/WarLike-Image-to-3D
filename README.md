@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.3 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.4 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -32,3 +32,7 @@ python -m warlike_i3d.web --upstream /path/to/TripoSR --weights /path/to/weights
 ````
 
 Open http://127.0.0.1:8765/ in your browser. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. Completed results expose their generated GLB, not a placeholder. The interactive preview samples actual vertex positions (untextured point cloud; not a full scene/texture renderer). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
+
+## Stable Fast 3D
+
+An experimental opt-in local CLI adapter is available. See [installation and license requirements](docs/SF3D.md). The web workspace remains TripoSR-only. Actual inference and certification are pending.

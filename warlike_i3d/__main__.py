@@ -15,9 +15,21 @@ def main():
     generation.add_argument("--device", default="cuda:0")
     generation.add_argument("--resolution", type=int, choices=[128,256], default=128)
     generation.add_argument("--texture", type=int, choices=[512,1024,2048], default=1024)
+    sf3d = commands.add_parser("generate-sf3d", help="Experimental local Stable Fast 3D")
+    sf3d.add_argument("image")
+    for option in ("upstream", "weights", "output"):
+        sf3d.add_argument("--"+option, required=True)
+    sf3d.add_argument("--accept-license", action="store_true")
+    sf3d.add_argument("--device", choices=["cuda:0","cpu"], default="cuda:0")
+    sf3d.add_argument("--texture", type=int, choices=[512,1024,2048], default=1024)
+    sf3d.add_argument("--remesh", choices=["none","triangle","quad"], default="none")
     args = parser.parse_args()
     if args.command == "models":
         result = model_catalog()
+    elif args.command == "generate-sf3d":
+        from .sf3d import generate
+        result = generate(args.image, args.output, args.upstream, args.weights, accept_license=args.accept_license,
+                          device=args.device, texture=args.texture, remesh=args.remesh)
     else:
         from .triposr import generate
         result = generate(args.image, args.output, args.upstream, args.weights, device=args.device,
