@@ -7,3 +7,18 @@ python -m warlike_i3d optimize input.glb --output outputs/lod-job --blender /pat
 ```
 
 Master and LOD0 are byte-identical copies. Each lower LOD is independently decimated from the master using Blender collapse decimation, not from an already reduced LOD. Defaults: 100%, 50%, 25%, 10%, 5%. Actual triangle counts, ratios, file sizes and hashes are recorded. Original files are not overwritten. Animated, skinned and morph-target models are rejected. Blender may change texture encoding or UV/material appearance on re-export; pixel equality and visual fidelity of reduced LODs are not certified. This is decimation, not semantic quad retopology. No automatic repair of holes, manifold topology or collisions. Each generated LOD needs visual and glTF conformance checks before publication. No real Blender run has been certified yet.
+
+## In the browser
+
+`index.html` can also make levels of detail itself, with no Blender and no upload: open a GLB, then "Créer les niveaux 50 %, 25 % et 10 %". Each level is reduced from the original, checked with the page's own structural checks, shown in the 3D view on demand and saved as `lodN.glb`, with a JSON manifest (requested and actual ratios, triangle counts, sizes, SHA-256, status `generated-not-certified`).
+
+Method: edge collapse ordered by quadric error. Every kept vertex is a source vertex, unchanged — positions, normals and UVs are never blended or invented — and images are copied byte for byte with materials, nodes and scenes. A UV seam is collapsed on both sides together so a closed surface stays closed; open borders only slide along themselves; a collapse that would flip a triangle or pinch the surface is refused.
+
+Limits, different from the Blender route:
+
+- The error measure is geometric only. Texture detail can shift between the remaining vertices, more visibly at 10 % than at 50 %. Compare each level by eye.
+- Vertices where more than two UV islands meet are never removed. A mesh cut into many small islands may stop above the requested ratio; the page then shows the ratio really reached.
+- Only positions, normals and UV sets 0 and 1 are written. Tangents, vertex colours and other attributes are dropped.
+- Rigged, animated and morph-target models are refused. Files above 400 000 triangles are sent to the Blender command.
+- Tested on synthetic meshes only (`tests/test_page_lod.py`): no generated model and no visual certification yet.
+

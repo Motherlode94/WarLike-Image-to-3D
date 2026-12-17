@@ -1,12 +1,25 @@
 // Runs the checks embedded in index.html, outside a browser, on the files given as arguments.
 // Usage: node page_check.mjs index.html file… → one JSON verdict per file on stdout.
-import {readFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const [page, ...files] = process.argv.slice(2);
+// LOD mode: node page_check.mjs index.html --lod <ratio> <out.glb> <in.glb> → writes the reduced GLB.
+const lod = files[0] === '--lod' ? files.splice(0, 3).slice(1) : null;
 const script = readFileSync(page, 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
-const context = vm.createContext({TextDecoder});
+const context = vm.createContext({TextDecoder, TextEncoder});
 const W3D = vm.runInContext(script + '\nW3D', context);
+if (lod) {
+  try {
+    const result = W3D.buildLod(W3D.checkGlb(new Uint8Array(readFileSync(files[0]))), Number(lod[0]));
+    writeFileSync(lod[1], result.bytes);
+    console.log(JSON.stringify({ok: true, triangles: result.triangles, sourceTriangles: result.sourceTriangles}));
+  } catch (error) {
+    if (error.constructor.name !== 'Error') throw error;
+    console.log(JSON.stringify({ok: false, error: error.message}));
+  }
+  process.exit(0);
+}
 const verdicts = files.map(file => {
   const bytes = new Uint8Array(readFileSync(file));
   try {
