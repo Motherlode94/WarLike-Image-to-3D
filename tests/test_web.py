@@ -82,10 +82,15 @@ class WebTests(unittest.TestCase):
         status, body, response = site.request("GET", "/", token=False)
         self.assertEqual(status, 200)
         self.assertIn(b"W3D", body)
-        self.assertIn("script-src 'self'", response.getheader("Content-Security-Policy"))
+        self.assertEqual(body, (Path(web.__file__).parent / "ui" / "index.html").read_bytes())
+        policy = response.getheader("Content-Security-Policy")
+        self.assertRegex(policy, r"^default-src 'none'; script-src 'sha256-[^' ]+'; style-src 'sha256-[^' ]+'; ")
+        self.assertTrue(policy.endswith("frame-ancestors 'none'"))
         self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
-        for path in ("/app.js", "/style.css"):
-            self.assertEqual(site.request("GET", path, token=False)[0], 200)
+        self.assertEqual(site.request("GET", "/index.html", token=False)[1], body)
+        # Everything is in that one file: there is nothing else to fetch.
+        for path in ("/app.js", "/style.css", "/favicon.ico"):
+            self.assertEqual(site.request("GET", path, token=False)[0], 404)
         # A page reaching the server through another name (DNS rebinding) is refused.
         self.assertEqual(site.request("GET", "/", Host=f"evil.example:{site.port}")[0], 403)
         self.assertEqual(site.request("GET", "/api/jobs", Host=f"evil.example:{site.port}")[0], 403)

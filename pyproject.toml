@@ -21,7 +21,7 @@ packages = ["warlike_i3d"]
 version = {attr = "warlike_i3d.__version__"}
 
 [tool.setuptools.package-data]
-warlike_i3d = ["ui/*"]
+warlike_i3d = ["ui/index.html"]
 
 [tool.ruff]
 target-version = "py311"
