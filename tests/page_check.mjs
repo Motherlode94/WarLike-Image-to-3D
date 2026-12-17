@@ -11,9 +11,9 @@ const context = vm.createContext({TextDecoder, TextEncoder});
 const W3D = vm.runInContext(script + '\nW3D', context);
 if (lod) {
   try {
-    const result = W3D.buildLod(W3D.checkGlb(new Uint8Array(readFileSync(files[0]))), Number(lod[0]));
+    const result = W3D.buildLod(W3D.checkGlb(new Uint8Array(readFileSync(files[0]))), Number(lod[0]), ...(process.env.W3D_LOD_TOLERANCE ? [Number(process.env.W3D_LOD_TOLERANCE)] : []));
     writeFileSync(lod[1], result.bytes);
-    console.log(JSON.stringify({ok: true, triangles: result.triangles, sourceTriangles: result.sourceTriangles}));
+    console.log(JSON.stringify({ok: true, triangles: result.triangles, sourceTriangles: result.sourceTriangles, error: result.error}));
   } catch (error) {
     if (error.constructor.name !== 'Error') throw error;
     console.log(JSON.stringify({ok: false, error: error.message}));
@@ -31,7 +31,7 @@ const verdicts = files.map(file => {
       const drawn = W3D.scene(model);
       for (const draw of drawn.draws) if (draw.triangles) W3D.computeNormals(draw.positions, draw.indices).every(Number.isFinite) || (() => { throw new TypeError('normals'); })();
       const first = drawn.draws[0];
-      const look = first && {maps: Object.fromEntries(Object.entries(first.maps).map(([name, map]) => [name, map && [map.image, map.set]])),
+      const look = first && {maps: Object.fromEntries(Object.entries(first.maps).map(([name, map]) => [name, map && [map.image, map.set]])), sampling: first.maps.base && [first.maps.base.wrapS, first.maps.base.wrapT, first.maps.base.nearest],
         factor: first.factor, metallic: first.metallic, roughness: first.roughness, emissiveFactor: first.emissiveFactor,
         normalScale: first.normalScale, occlusionStrength: first.occlusionStrength, alphaMode: first.alphaMode, alphaCutoff: first.alphaCutoff};
       const scene = {look, draws: drawn.draws.length, textured: drawn.draws.filter(draw => draw.image != null && draw.uvs).length,

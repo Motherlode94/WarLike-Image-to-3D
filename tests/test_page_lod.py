@@ -1,6 +1,7 @@
 import collections
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -53,11 +54,12 @@ class PageLodTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def lod(self, source, ratio):
+    def lod(self, source, ratio, tolerance=None):
         (self.root / "source.glb").write_bytes(source)
-        out = self.root / f"lod-{ratio}.glb"
+        out = self.root / f"lod-{ratio}-{tolerance}.glb"
+        env = dict(os.environ, **({"W3D_LOD_TOLERANCE": str(tolerance)} if tolerance else {}))
         result = json.loads(subprocess.run(["node", str(ROOT / "tests" / "page_check.mjs"), str(ROOT / "index.html"), "--lod", str(ratio), str(out), str(self.root / "source.glb")],
-                                           check=True, capture_output=True, text=True, timeout=120).stdout)
+                                           check=True, capture_output=True, text=True, timeout=120, env=env).stdout)
         return result, out
 
     def test_closed_seamed_mesh_is_reduced_without_cracks_or_new_vertices(self):
@@ -73,7 +75,13 @@ class PageLodTests(unittest.TestCase):
             self.assertEqual((result["ok"], result["sourceTriangles"]), (True, 2304))
             evidence = validate_glb(out)
             self.assertEqual(evidence["triangles"], result["triangles"])
-            self.assertEqual(result["triangles"], round(2304 * ratio))
+            if ratio >= 0.25:
+                self.assertEqual(result["triangles"], round(2304 * ratio))
+            else:
+                # Too coarse for the allowed deviation: the reduction stops early and says how far it got.
+                self.assertGreater(result["triangles"], round(2304 * ratio))
+                self.assertLess(result["triangles"], 2304 * 0.2)
+            self.assertLessEqual(result["error"], 0.01 + 1e-9)
             lod_positions, lod_uvs, lod_indices, doc = read_mesh(out)
             # Closed before, closed after: every edge is still shared by exactly two triangles.
             self.assertEqual(set(edge_uses(lod_positions, lod_indices)), {2}, f"cracks at {ratio}")
@@ -87,6 +95,26 @@ class PageLodTests(unittest.TestCase):
             # Texture bytes, material and scene node are carried over unchanged.
             self.assertEqual([(image["bytes"], image["sha256"]) for image in inspect(out)["images"]], [(image["bytes"], image["sha256"]) for image in texture])
             self.assertEqual((doc["materials"], doc["nodes"], doc["scenes"]), (original_doc["materials"], original_doc["nodes"], original_doc["scenes"]))
+
+    def test_reduction_stops_before_deforming_the_model(self):
+        positions, indices, uvs = torus()
+        source = mesh_glb(positions, indices, uvs=uvs, image=TEXTURE)
+        def deviation(path):
+            lod_positions, _, lod_indices, _ = read_mesh(path)
+            worst = 0
+            for t in range(0, len(lod_indices), 3):
+                x, y, z = (sum(lod_positions[i][k] for i in lod_indices[t:t + 3]) / 3 for k in range(3))
+                worst = max(worst, abs(math.hypot(math.hypot(x, z) - 1, y) - 0.4))
+            return worst
+        bounded, bounded_file = self.lod(source, 0.03)
+        forced, forced_file = self.lod(source, 0.03, tolerance=1000)
+        # Without the bound the target is reached, at the price of the shape; with it, the shape wins.
+        self.assertLessEqual(forced["triangles"], 72)
+        self.assertGreater(bounded["triangles"], 3 * forced["triangles"])
+        self.assertLess(deviation(bounded_file), 0.08)
+        self.assertGreater(deviation(forced_file), 2 * deviation(bounded_file))
+        self.assertGreater(forced["error"], 3 * bounded["error"])
+        self.assertEqual(set(edge_uses(*[read_mesh(bounded_file)[k] for k in (0, 2)])), {2})
 
     def test_open_border_keeps_its_outline(self):
         positions, indices, uvs = grid()

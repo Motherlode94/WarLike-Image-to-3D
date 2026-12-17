@@ -102,6 +102,7 @@ class PageAgreesWithPythonTests(unittest.TestCase):
                                  material={"pbrMetallicRoughness": {"metallicFactor": 0.25, "roughnessFactor": 0.8, "baseColorFactor": [1, 0.5, 0.25, 1]},
                                            "emissiveFactor": [1, 1, 0], "alphaMode": "MASK", "alphaCutoff": 0.3, "normalTexture": {"scale": 2},
                                            "occlusionTexture": {"strength": 0.5, "texCoord": 1}}),
+            "sampler": mesh_glb(*QUAD[:2], uvs=QUAD[2], edit=lambda doc: (doc.update(samplers=[{"wrapS": 33071, "wrapT": 33648, "magFilter": 9728}]), doc["textures"][0].update(sampler=0))),
             "bad-roughness": mesh_glb(*QUAD[:2], uvs=QUAD[2], material={"pbrMetallicRoughness": {"roughnessFactor": 7}}),
             "bad-alpha": mesh_glb(*QUAD[:2], uvs=QUAD[2], material={"alphaMode": "GLASS"}),
             "bad-colour": mesh_glb(*QUAD[:2], uvs=QUAD[2], material={"pbrMetallicRoughness": {"baseColorFactor": [1, 2, 0, 1]}}),
@@ -137,15 +138,17 @@ class PageAgreesWithPythonTests(unittest.TestCase):
                 self.assertNotIn("materialsError", verdict, path.stem)
                 self.assertEqual(verdict["images"], [[image["file"].rsplit(".", 1)[1], image["bytes"]] for image in materials["images"]])
                 self.assertEqual((verdict["materials"], verdict["missingUv"]), (len(materials["materials"]), len(materials["missing_uv"])))
-        self.assertEqual(accepted, ["valid", "interleaved", "no-uv", "quad-u8", "quad-u16", "quad-u32", "full-pbr", "bad-roughness", "bad-alpha", "bad-colour", "points-mode"])
+        self.assertEqual(accepted, ["valid", "interleaved", "no-uv", "quad-u8", "quad-u16", "quad-u32", "full-pbr", "sampler", "bad-roughness", "bad-alpha", "bad-colour", "points-mode"])
         self.assertEqual(invalid, ["bad-roughness", "bad-alpha", "bad-colour"])
         scenes = {path.stem: verdict["scene"] for path, verdict in results if verdict["ok"] and "materialsError" not in verdict}
         # What the preview will draw: UVs and texture found, node transform applied to the bounds.
+        self.assertEqual(scenes["sampler"]["look"]["sampling"], [33071, 33648, True], "clamp, mirror and nearest filtering are read from the file")
         look = scenes["full-pbr"].pop("look")
         # Each map points at its own image; the occlusion map asks for UV set 1, which this mesh lacks, so it is dropped.
         self.assertEqual(look["maps"], {"base": [0, 0], "metallicRoughness": [1, 0], "normal": [2, 0], "occlusion": None, "emissive": [4, 0]})
         self.assertEqual((look["factor"], look["metallic"], look["roughness"]), ([1, 0.5, 0.25, 1], 0.25, 0.8))
         self.assertEqual((look["emissiveFactor"], look["normalScale"], look["occlusionStrength"], look["alphaMode"], look["alphaCutoff"]), ([1, 1, 0], 2, 0.5, "MASK", 0.3))
+        self.assertEqual(look["sampling"], [10497, 10497, False], "no sampler: repeat, smooth")
         plain = scenes["valid"].pop("look")
         self.assertEqual(plain["maps"], {"base": None, "metallicRoughness": None, "normal": None, "occlusion": None, "emissive": None})
         self.assertEqual((plain["metallic"], plain["roughness"], plain["alphaMode"]), (1, 1, "OPAQUE"))

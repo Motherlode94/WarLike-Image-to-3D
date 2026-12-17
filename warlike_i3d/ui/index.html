@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-FcJ8/YVugvRmr/+yoU1uij7NQUEU0M0RtSVM3JgHr/U='; style-src 'sha256-2yUMZTxkLcr7t5mV4AxwulLdfS2U79zxZ5uc61hI2Ls='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0zLde3/HwBHATrfkHTyeSadqrByhNr+aICqW5uKZlS4='; style-src 'sha256-2yUMZTxkLcr7t5mV4AxwulLdfS2U79zxZ5uc61hI2Ls='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="W3D — WarLike Image to 3D : contrôle, aperçu et matériaux d'un modèle GLB dans le navigateur ; génération sur ta machine.">
 <title>W3D — WarLike Image to 3D</title>
 <style>
@@ -88,7 +88,7 @@ body.dropping main{outline:2px dashed #75b5fa;outline-offset:-6px}
 <a id="reportLink" download="rapport-w3d.json">Enregistrer le rapport (JSON)</a>
 <div id="lodPanel">
 <h2>Niveaux de détail <span class="soon">Expérimental</span></h2>
-<p class="muted">Réduit le nombre de triangles ici même, sans Blender. Chaque niveau part de l'original ; les sommets gardés et les textures ne sont pas modifiés. À vérifier à l'œil avant publication.</p>
+<p class="muted">Réduit le nombre de triangles ici même, sans Blender. Chaque niveau part de l'original ; les sommets gardés et les textures ne sont pas modifiés. La réduction s'arrête avant de déformer le modèle : le taux obtenu peut rester au-dessus du taux demandé. À vérifier à l'œil avant publication.</p>
 <button type="button" id="makeLods">Créer les niveaux 50 %, 25 % et 10 %</button>
 <p id="lodStatus" role="status"></p>
 <ul id="lods"></ul>
@@ -306,12 +306,14 @@ const W3D = (() => {
         if (!info || typeof info !== "object" || !int(info.index)) return null;
         const texture = (doc.textures ?? [])[info.index], image = texture ? texture.extensions?.EXT_texture_webp?.source ?? texture.source : null;
         const set = int(info.texCoord) ? info.texCoord : 0;
-        return int(image) && image >= 0 && image < model.images.length && uv[set] ? {image, set} : null;
+        const sampler = texture && int(texture.sampler) ? (doc.samplers ?? [])[texture.sampler] ?? {} : {};
+        const wrap = value => [33071, 33648, 10497].includes(value) ? value : 10497, nearest = sampler.magFilter === 9728;
+        return int(image) && image >= 0 && image < model.images.length && uv[set] ? {image, set, wrapS: wrap(sampler.wrapS), wrapT: wrap(sampler.wrapT), nearest} : null;
       };
       const maps = {base: map(p.baseColorTexture), metallicRoughness: map(p.metallicRoughnessTexture), normal: map(m.normalTexture), occlusion: map(m.occlusionTexture), emissive: map(m.emissiveTexture)};
       return {maps, factor: numbers(p.baseColorFactor, 4, [1, 1, 1, 1]), metallic: scalar(p.metallicFactor, 1), roughness: scalar(p.roughnessFactor, 1),
         emissiveFactor: numbers(m.emissiveFactor, 3, [0, 0, 0]), normalScale: scalar(m.normalTexture?.scale, 1, -10, 10), occlusionStrength: scalar(m.occlusionTexture?.strength, 1),
-        alphaMode: ["MASK", "BLEND"].includes(m.alphaMode) ? m.alphaMode : "OPAQUE", alphaCutoff: scalar(m.alphaCutoff, .5),
+        alphaMode: ["MASK", "BLEND"].includes(m.alphaMode) ? m.alphaMode : "OPAQUE", alphaCutoff: scalar(m.alphaCutoff, .5), doubleSided: m.doubleSided === true,
         image: maps.base ? maps.base.image : null, uvs: maps.base ? uv[maps.base.set] : null};
     };
     const add = (meshIndex, matrix) => (model.parts[meshIndex] ?? []).forEach(part => {
@@ -423,7 +425,7 @@ const W3D = (() => {
   // Every kept vertex is one of the source vertices, untouched: positions, normals and UVs are never
   // invented or blended. A UV seam (two vertices at one position) is collapsed on both sides at once,
   // so the surface stays closed; open borders slide along themselves; anything more tangled is locked.
-  function simplify(positions, indexIn, target) {
+  function simplify(positions, indexIn, target, maxError = Infinity) {
     const n = positions.length / 3, tris = indexIn ? Uint32Array.from(indexIn) : Uint32Array.from({length: n - n % 3}, (_, i) => i);
     const count = Math.floor(tris.length / 3), alive = new Uint8Array(count), vtris = Array.from({length: n}, () => []);
     const group = new Uint32Array(n), members = [], keys = new Map();
@@ -439,9 +441,10 @@ const W3D = (() => {
       out[0] = uy * vz - uz * vy; out[1] = uz * vx - ux * vz; out[2] = ux * vy - uy * vx;
       return Math.hypot(out[0], out[1], out[2]);
     };
-    const quadric = new Float64Array(members.length * 10), tmp = [0, 0, 0], tmp2 = [0, 0, 0];
+    const quadric = new Float64Array(members.length * 11), tmp = [0, 0, 0], tmp2 = [0, 0, 0], limit = maxError * maxError;
     const plane = (g, a, b, c, d, w) => {
-      const q = g * 10;
+      const q = g * 11;
+      quadric[q + 10] += w;
       quadric[q] += a * a * w; quadric[q + 1] += a * b * w; quadric[q + 2] += a * c * w; quadric[q + 3] += a * d * w; quadric[q + 4] += b * b * w;
       quadric[q + 5] += b * c * w; quadric[q + 6] += b * d * w; quadric[q + 7] += c * c * w; quadric[q + 8] += c * d * w; quadric[q + 9] += d * d * w;
     };
@@ -484,11 +487,14 @@ const W3D = (() => {
     const partner = (a, b) => { const other = twin(a); for (const x of bn[other]) if (group[x] === group[b]) return x; return -1; };
     const allowed = (a, b) => kind[a] === 0 || (kind[a] !== 3 && bn[a].has(b) && (kind[a] === 1 || partner(a, b) >= 0));
     const cost = (a, b) => {
-      const p = group[a] * 10, q = group[b] * 10, x = positions[b * 3], y = positions[b * 3 + 1], z = positions[b * 3 + 2], s = i => quadric[p + i] + quadric[q + i];
-      return s(0) * x * x + 2 * s(1) * x * y + 2 * s(2) * x * z + 2 * s(3) * x + s(4) * y * y + 2 * s(5) * y * z + 2 * s(6) * y + s(7) * z * z + 2 * s(8) * z + s(9);
+      const p = group[a] * 11, q = group[b] * 11, x = positions[b * 3], y = positions[b * 3 + 1], z = positions[b * 3 + 2], s = i => quadric[p + i] + quadric[q + i];
+      const sum = s(0) * x * x + 2 * s(1) * x * y + 2 * s(2) * x * z + 2 * s(3) * x + s(4) * y * y + 2 * s(5) * y * z + 2 * s(6) * y + s(7) * z * z + 2 * s(8) * z + s(9);
+      // Weighted mean of squared distances to the planes gathered so far: comparable to a length, squared.
+      return Math.max(0, sum) / (s(10) || 1);
     };
     // Binary heap of candidate collapses; stale entries are recognised by the versions of their two vertices.
     const heap = [], version = new Uint32Array(n);
+    let worst = 0;
     const push = (a, b) => {
       if (!allowed(a, b)) return;
       const entry = {cost: cost(a, b), a, b, va: version[a], vb: version[b]};
@@ -534,12 +540,14 @@ const W3D = (() => {
       version[a]++; version[b]++;
     };
     while (live > target && heap.length) {
-      const {a, b, va, vb} = pop();
+      const {a, b, va, vb, cost: error} = pop();
+      if (error > limit) break;   // every remaining collapse would move the surface further than allowed
       if (version[a] !== va || version[b] !== vb || !allowed(a, b)) continue;
       const a2 = kind[a] === 2 ? twin(a) : -1, b2 = a2 >= 0 ? partner(a, b) : -1;
       if (!valid(a, b) || (a2 >= 0 && !valid(a2, b2))) continue;
-      const from = group[a] * 10, into = group[b] * 10;
-      for (let i = 0; i < 10; i++) quadric[into + i] += quadric[from + i];
+      const from = group[a] * 11, into = group[b] * 11;
+      for (let i = 0; i < 11; i++) quadric[into + i] += quadric[from + i];
+      worst = Math.max(worst, error);
       apply(a, b);
       if (a2 >= 0) apply(a2, b2);
       for (const kept of a2 >= 0 && b2 !== b ? [b, b2] : [b]) { vtris[kept] = vtris[kept].filter(t => alive[t]); for (const x of around(kept)) { push(kept, x); push(x, kept); } }
@@ -548,20 +556,23 @@ const W3D = (() => {
     const map = new Int32Array(n).fill(-1), kept = [], indices = new Uint32Array(live * 3);
     let cursor = 0;
     for (let t = 0; t < count; t++) if (alive[t]) for (let k = 0; k < 3; k++) { const v = tris[t * 3 + k]; if (map[v] < 0) { map[v] = kept.length; kept.push(v); } indices[cursor++] = map[v]; }
-    return {indices, kept: Uint32Array.from(kept), triangles: live, source};
+    return {indices, kept: Uint32Array.from(kept), triangles: live, source, error: Math.sqrt(worst)};
   }
 
+  // A collapse may not move the surface by more than this share of the model's largest dimension.
+  const LOD_TOLERANCE = .01;
   const pick = (values, kept, size) => { if (!values) return null; const out = new Float32Array(kept.length * size); for (let i = 0; i < kept.length; i++) for (let k = 0; k < size; k++) out[i * size + k] = values[kept[i] * size + k]; return out; };
 
   // One reduced copy of a checked model, as a new self-contained GLB. Materials, textures, images
   // (byte for byte), nodes and scenes are carried over; geometry keeps positions, normals and UV sets 0-1.
-  function buildLod(model, ratio) {
+  function buildLod(model, ratio, tolerance = LOD_TOLERANCE) {
     const {doc, binary} = model;
     if ((doc.skins ?? []).length || (doc.animations ?? []).length || model.parts.flat().some(part => part.primitive.targets))
       fail("Modèles animés, avec squelette ou cibles de morphing : non pris en charge ici");
     if (!(ratio > 0 && ratio <= 1)) fail("Taux de réduction invalide");
     const chunks = [], views = [], accessors = [];
-    let length = 0, triangles = 0, sourceTriangles = 0;
+    let length = 0, triangles = 0, sourceTriangles = 0, error = 0;
+    const extent = Math.max(...model.high.map((value, axis) => value - model.low[axis])) || 1;
     const view = (bytes, target) => { const pad = -length & 3; if (pad) { chunks.push(new Uint8Array(pad)); length += pad; } views.push({buffer: 0, byteOffset: length, byteLength: bytes.byteLength, ...(target ? {target} : {})}); chunks.push(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)); length += bytes.byteLength; return views.length - 1; };
     const accessor = (values, type, size, componentType, target, bounds) => {
       const entry = {bufferView: view(values, target), componentType, count: values.length / size, type};
@@ -576,7 +587,8 @@ const W3D = (() => {
         const had = Math.floor((part.indices ? part.indices.length : vertices) / 3);
         sourceTriangles += had;
         if (ratio < 1) {
-          const result = simplify(part.positions, part.indices, Math.max(4, Math.round(had * ratio)));
+          const result = simplify(part.positions, part.indices, Math.max(4, Math.round(had * ratio)), tolerance * extent);
+          error = Math.max(error, result.error);
           data = {positions: pick(data.positions, result.kept, 3), normals: pick(data.normals, result.kept, 3), uv0: pick(data.uv0, result.kept, 2), uv1: pick(data.uv1, result.kept, 2), indices: result.indices};
           triangles += result.triangles;
         } else triangles += had;
@@ -602,7 +614,7 @@ const W3D = (() => {
     header.setUint32(12, json.length, true); header.setUint32(16, 0x4e4f534a, true); bytes.set(json, 20);
     header.setUint32(20 + json.length, length + pad, true); header.setUint32(24 + json.length, 0x004e4942, true);
     let offset = 28 + json.length; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-    return {bytes, triangles, sourceTriangles};
+    return {bytes, triangles, sourceTriangles, error: error / extent};
   }
 
   return {probeImage, checkImage, readGlb, checkGlb, inspectMaterials, scene, computeNormals, multiply, simplify, buildLod};
@@ -728,12 +740,15 @@ if (typeof document !== "undefined") (async () => {
         gl.uniform1f(uniform.uNormalScale, look.normalScale); gl.uniform1f(uniform.uOcclusionStrength, look.occlusionStrength);
         gl.uniform1f(uniform.uCutoff, look.alphaMode === "MASK" ? look.alphaCutoff : -1);
         MAPS.forEach((name, unit) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, has[unit] ? entry.textures[name].handle : blank); gl.uniform1i(uniform[SAMPLERS[unit]], unit); });
+        // Single-sided materials hide their back faces, as an engine would; a mirrored node turns the winding round.
+        if (points || look.doubleSided) gl.disable(gl.CULL_FACE);
+        else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(entry.mirrored ? gl.CW : gl.CCW); }
         gl.bindVertexArray(entry.vao);
         if (points) gl.drawArrays(gl.POINTS, 0, entry.count);
         else if (entry.indexed) gl.drawElements(gl.TRIANGLES, entry.length, gl.UNSIGNED_INT, 0);
         else gl.drawArrays(gl.TRIANGLES, 0, entry.length);
       }
-      gl.bindVertexArray(null);
+      gl.bindVertexArray(null); gl.disable(gl.CULL_FACE);
     }
     function clear() {
       if (gl) { for (const entry of items) { gl.deleteVertexArray(entry.vao); entry.buffers.forEach(buffer => gl.deleteBuffer(buffer)); } for (const texture of loaded.values()) gl.deleteTexture(texture.handle); }
@@ -753,15 +768,16 @@ if (typeof document !== "undefined") (async () => {
       }
       const generation = loaded, used = new Set();
       // Colour maps are stored as sRGB so the shader reads linear light; data maps stay linear.
-      const texture = (image, srgb) => {
-        const key = image + (srgb ? ":srgb" : ":linear");
+      const texture = (map, srgb) => {
+        const image = map.image, key = [image, srgb, map.wrapS, map.wrapT, map.nearest].join(":");
         if (!generation.has(key)) {
           const target = {handle: gl.createTexture(), ready: false}, source = model.images[image];
           generation.set(key, target);
           createImageBitmap(new Blob([source.data], {type: source.mime}), {colorSpaceConversion: "none", premultiplyAlpha: "none"}).then(bitmap => {
             if (loaded !== generation) return;  // another model was opened meanwhile
             gl.bindTexture(gl.TEXTURE_2D, target.handle); gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); gl.generateMipmap(gl.TEXTURE_2D);
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); target.ready = true; draw();
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, map.nearest ? gl.NEAREST_MIPMAP_LINEAR : gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, map.nearest ? gl.NEAREST : gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, map.wrapS); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, map.wrapT); target.ready = true; draw();
           }).catch(() => { target.failed = true; });
         }
         return generation.get(key);
@@ -775,11 +791,12 @@ if (typeof document !== "undefined") (async () => {
         d.uv.forEach((values, set) => { if (values) feed(2 + set, values, 2); });
         if (d.indices) { const buffer = gl.createBuffer(); buffers.push(buffer); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.indices, gl.STATIC_DRAW); }
         const textures = {};
-        for (const name of MAPS) if (d.maps[name]) { textures[name] = texture(d.maps[name].image, name === "base" || name === "emissive"); used.add(name); }
+        for (const name of MAPS) if (d.maps[name]) { textures[name] = texture(d.maps[name], name === "base" || name === "emissive"); used.add(name); }
         if (d.maps.base) textured++;
         const length = d.indices ? d.indices.length - d.indices.length % 3 : d.positions.length / 3 - d.positions.length / 3 % 3;
         if (d.triangles) triangles += length / 3;
-        items.push({vao, buffers, textures, look: d, matrix: d.matrix, triangles: d.triangles, indexed: !!d.indices, length, count: d.positions.length / 3});
+        const m = d.matrix, mirrored = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
+        items.push({vao, buffers, textures, look: d, mirrored, matrix: d.matrix, triangles: d.triangles, indexed: !!d.indices, length, count: d.positions.length / 3});
       }
       gl.bindVertexArray(null); draw();
       return {webgl: true, triangles, textured, draws: draws.length, maps: MAPS.filter(name => used.has(name))};
@@ -888,12 +905,19 @@ if (typeof document !== "undefined") (async () => {
         if (opened !== source) return;                             // another file was opened meanwhile
         const result = W3D.buildLod(source.model, ratio), model = W3D.checkGlb(result.bytes), name = "lod" + (index + 1) + ".glb";
         const url = URL.createObjectURL(new Blob([result.bytes], {type: "model/gltf-binary"})); lodUrls.push(url);
-        const actual = result.triangles / result.sourceTriangles, limited = actual > ratio * 1.05;
-        levels.push({level: index + 1, file: name, requested_ratio: ratio, triangles: result.triangles, actual_ratio: actual, bytes: result.bytes.length, sha256: await hex(result.bytes)});
-        row("LOD" + (index + 1), percent(ratio) + " demandé → " + number(result.triangles) + " triangles (" + percent(actual) + ")" + (limited ? ", réduction limitée par les coutures et les bords" : "") + " · " + size(result.bytes.length),
+        const actual = result.triangles / result.sourceTriangles, limited = actual > ratio * 1.05, previous = levels.at(-1);
+        if (previous && result.triangles >= previous.triangles * .97) {
+          // The bound was already reached at the previous level: a lighter one would deform the model.
+          URL.revokeObjectURL(lodUrls.pop());
+          $("lods").append(element("li", "Pas de niveau plus léger : le modèle serait déformé au-delà de la tolérance.", "muted"));
+          break;
+        }
+        levels.push({level: index + 1, file: name, requested_ratio: ratio, triangles: result.triangles, actual_ratio: actual, estimated_error: result.error, bytes: result.bytes.length, sha256: await hex(result.bytes)});
+        row("LOD" + (index + 1), percent(ratio) + " demandé → " + number(result.triangles) + " triangles (" + percent(actual) + ")" + (limited ? ", réduction arrêtée pour ne pas déformer le modèle" : "") + " · " + size(result.bytes.length),
           () => { $("previewStatus").textContent = source.label + " — LOD" + (index + 1) + ". " + describe(viewer.load(model)); }, {name, url});
       }
       const manifest = {source: {file: source.label, sha256: source.digest, triangles: source.model.triangles}, levels, status: "generated-not-certified",
+        tolerance: "Fusion refusée au-delà d'un écart estimé de 1 % de la plus grande dimension ; estimated_error est cette estimation (part de la dimension), l'écart réel mesuré a atteint jusqu'à cinq fois cette estimation",
         method: "Réduction par fusion d'arêtes (erreur quadrique) dans le navigateur, chaque niveau à partir de l'original",
         limitations: ["Qualité visuelle non certifiée : à vérifier avant publication", "Sommets conservés tels quels ; tangentes, couleurs de sommets et autres attributs non repris", "Coins où plus de deux îlots d'UV se rejoignent : non réduits", "Modèles animés, à squelette ou à cibles de morphing refusés"]};
       const url = URL.createObjectURL(new Blob([JSON.stringify(manifest, null, 2)], {type: "application/json"})); lodUrls.push(url);
