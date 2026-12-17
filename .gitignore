@@ -11,3 +11,5 @@ inputs/
 *.safetensors
 *.pt
 *.pth
+build/
+*.egg-info/
