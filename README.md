@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.2 — experimental local TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.3 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -22,3 +22,13 @@ Image validation → provider adapter → job workspace → mesh/texture output 
 Cloud-hosted UI and coordination are separate from Python/CUDA inference. Model weights stay outside Git. No deployment, paid GPU provisioning or external image transfer without owner approval.
 
 See [roadmap](docs/ROADMAP.md) and [provider catalog](warlike_i3d/catalog.py).
+
+## Local graphical workspace
+
+Run in the configured TripoSR Python environment:
+
+```sh
+python -m warlike_i3d.web --upstream /path/to/TripoSR --weights /path/to/weights --output outputs
+````
+
+Open http://127.0.0.1:8765/ in your browser. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. Completed results expose their generated GLB, not a placeholder. The interactive preview samples actual vertex positions (untextured point cloud; not a full scene/texture renderer). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
