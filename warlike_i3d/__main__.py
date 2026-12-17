@@ -40,12 +40,20 @@ def main():
     materials = commands.add_parser("materials", help="Inspect GLB PBR materials and optionally extract original textures")
     materials.add_argument("source")
     materials.add_argument("--output")
+    rig = commands.add_parser("rig", help="Bind an aligned static GLB to an explicit rig template")
+    rig.add_argument("source")
+    rig.add_argument("--template", required=True)
+    rig.add_argument("--output", required=True)
+    rig.add_argument("--blender", default="blender")
     args = parser.parse_args()
     if args.command == "models":
         result = model_catalog()
     elif args.command == "materials":
         from .materials import inspect
         result = inspect(args.source, args.output)
+    elif args.command == "rig":
+        from .rigging import bind
+        result = bind(args.source, args.template, args.output, blender=args.blender)
     elif args.command == "optimize":
         from .lod import optimize
         result = optimize(args.source, args.output, blender=args.blender, ratios=args.ratios)
