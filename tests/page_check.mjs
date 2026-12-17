@@ -11,10 +11,17 @@ const verdicts = files.map(file => {
   const bytes = new Uint8Array(readFileSync(file));
   try {
     if (file.endsWith('.glb')) {
-      const model = W3D.checkGlb(bytes), pbr = W3D.inspectMaterials(model.doc, model.binary);
+      const model = W3D.checkGlb(bytes);
+      let pbr;
+      try { pbr = W3D.inspectMaterials(model.doc, model.binary); }
+      catch (error) { if (error.constructor.name !== 'Error') throw error; return {ok: true, materialsError: error.message, bytes: model.bytes, primitives: model.primitives, vertices: model.vertices, triangles: model.triangles, scene: {}}; }
       const drawn = W3D.scene(model);
       for (const draw of drawn.draws) if (draw.triangles) W3D.computeNormals(draw.positions, draw.indices).every(Number.isFinite) || (() => { throw new TypeError('normals'); })();
-      const scene = {draws: drawn.draws.length, textured: drawn.draws.filter(draw => draw.image != null && draw.uvs).length,
+      const first = drawn.draws[0];
+      const look = first && {maps: Object.fromEntries(Object.entries(first.maps).map(([name, map]) => [name, map && [map.image, map.set]])),
+        factor: first.factor, metallic: first.metallic, roughness: first.roughness, emissiveFactor: first.emissiveFactor,
+        normalScale: first.normalScale, occlusionStrength: first.occlusionStrength, alphaMode: first.alphaMode, alphaCutoff: first.alphaCutoff};
+      const scene = {look, draws: drawn.draws.length, textured: drawn.draws.filter(draw => draw.image != null && draw.uvs).length,
         triangles: drawn.draws.reduce((sum, draw) => sum + (draw.triangles ? (draw.indices ? draw.indices.length : draw.positions.length / 3) / 3 : 0), 0), low: drawn.low, high: drawn.high};
       return {ok: true, scene, bytes: model.bytes, primitives: model.primitives, vertices: model.vertices, triangles: model.triangles,
         images: pbr.images.map(image => [image.ext, image.data.length]), materials: pbr.materials.length, missingUv: pbr.missingUv.length};

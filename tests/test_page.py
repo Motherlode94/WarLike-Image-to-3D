@@ -89,6 +89,13 @@ class PageAgreesWithPythonTests(unittest.TestCase):
             "index-vector": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].update(type="VEC3")),
             "index-outside": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].update(count=60000)),
             "index-compressed": mesh_glb(*QUAD[:2], edit=lambda doc: doc["accessors"][1].pop("bufferView")),
+            "full-pbr": mesh_glb(*QUAD[:2], uvs=QUAD[2], maps={"metallicRoughness": png(), "normal": png(), "occlusion": png(), "emissive": png()},
+                                 material={"pbrMetallicRoughness": {"metallicFactor": 0.25, "roughnessFactor": 0.8, "baseColorFactor": [1, 0.5, 0.25, 1]},
+                                           "emissiveFactor": [1, 1, 0], "alphaMode": "MASK", "alphaCutoff": 0.3, "normalTexture": {"scale": 2},
+                                           "occlusionTexture": {"strength": 0.5, "texCoord": 1}}),
+            "bad-roughness": mesh_glb(*QUAD[:2], uvs=QUAD[2], material={"pbrMetallicRoughness": {"roughnessFactor": 7}}),
+            "bad-alpha": mesh_glb(*QUAD[:2], uvs=QUAD[2], material={"alphaMode": "GLASS"}),
+            "bad-colour": mesh_glb(*QUAD[:2], uvs=QUAD[2], material={"pbrMetallicRoughness": {"baseColorFactor": [1, 2, 0, 1]}}),
             "points-mode": mesh_glb(*QUAD[:2], edit=lambda doc: doc["meshes"][0]["primitives"][0].update(mode=0)),
             "list": pack_glb([], b"\x00" * 4),
             "bad-primitive": pack_glb({"meshes": [{"primitives": [3]}], "images": [{}], "textures": [{}], "buffers": [{"byteLength": 4}]}, b"\x00" * 4),
@@ -96,7 +103,7 @@ class PageAgreesWithPythonTests(unittest.TestCase):
             "not-glb": b"not a mesh at all, just text",
         }
         results = self.verdicts([(name + ".glb", data) for name, data in cases.items()])
-        accepted = []
+        accepted, invalid = [], []
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for name, verdict in ((path.name, verdict) for path, verdict in results):
@@ -111,12 +118,30 @@ class PageAgreesWithPythonTests(unittest.TestCase):
                 accepted.append(path.stem)
                 self.assertEqual((verdict["bytes"], verdict["primitives"], verdict["vertices"], verdict["triangles"]),
                                  (expected["bytes"], expected["primitives"], expected["vertices"], expected["triangles"]))
-                materials = inspect(path)
+                try:
+                    materials = inspect(path)
+                except ValueError:
+                    # The structure is sound but a material value is out of range: both sides must say so.
+                    self.assertIn("materialsError", verdict, path.stem)
+                    invalid.append(path.stem)
+                    continue
+                self.assertNotIn("materialsError", verdict, path.stem)
                 self.assertEqual(verdict["images"], [[image["file"].rsplit(".", 1)[1], image["bytes"]] for image in materials["images"]])
                 self.assertEqual((verdict["materials"], verdict["missingUv"]), (len(materials["materials"]), len(materials["missing_uv"])))
-        self.assertEqual(accepted, ["valid", "interleaved", "no-uv", "quad-u8", "quad-u16", "quad-u32", "points-mode"])
-        scenes = {path.stem: verdict["scene"] for path, verdict in results if verdict["ok"]}
+        self.assertEqual(accepted, ["valid", "interleaved", "no-uv", "quad-u8", "quad-u16", "quad-u32", "full-pbr", "bad-roughness", "bad-alpha", "bad-colour", "points-mode"])
+        self.assertEqual(invalid, ["bad-roughness", "bad-alpha", "bad-colour"])
+        scenes = {path.stem: verdict["scene"] for path, verdict in results if verdict["ok"] and "materialsError" not in verdict}
         # What the preview will draw: UVs and texture found, node transform applied to the bounds.
+        look = scenes["full-pbr"].pop("look")
+        # Each map points at its own image; the occlusion map asks for UV set 1, which this mesh lacks, so it is dropped.
+        self.assertEqual(look["maps"], {"base": [0, 0], "metallicRoughness": [1, 0], "normal": [2, 0], "occlusion": None, "emissive": [4, 0]})
+        self.assertEqual((look["factor"], look["metallic"], look["roughness"]), ([1, 0.5, 0.25, 1], 0.25, 0.8))
+        self.assertEqual((look["emissiveFactor"], look["normalScale"], look["occlusionStrength"], look["alphaMode"], look["alphaCutoff"]), ([1, 1, 0], 2, 0.5, "MASK", 0.3))
+        plain = scenes["valid"].pop("look")
+        self.assertEqual(plain["maps"], {"base": None, "metallicRoughness": None, "normal": None, "occlusion": None, "emissive": None})
+        self.assertEqual((plain["metallic"], plain["roughness"], plain["alphaMode"]), (1, 1, "OPAQUE"))
+        for name in scenes:
+            scenes[name].pop("look", None)
         self.assertEqual(scenes["quad-u16"], {"draws": 1, "textured": 1, "triangles": 2, "low": [-1, -1, 0], "high": [1, 1, 0]})
         rotated = scenes["quad-u32"]
         self.assertEqual((rotated["draws"], rotated["textured"]), (1, 1))

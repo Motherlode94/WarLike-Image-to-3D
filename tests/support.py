@@ -62,14 +62,24 @@ def colour_png(width, height, pixel):
 
 INDEX_FORMATS = {5121: "B", 5123: "H", 5125: "I"}
 
-def mesh_glb(positions, indices, *, uvs=None, image=None, index_type=5125, node=None, edit=None):
-    """An indexed, optionally UV-mapped mesh with one embedded texture, under one scene node."""
+MAP_SLOTS = {"metallicRoughness": ("pbrMetallicRoughness", "metallicRoughnessTexture"), "normal": (None, "normalTexture"),
+             "occlusion": (None, "occlusionTexture"), "emissive": (None, "emissiveTexture")}
+
+def mesh_glb(positions, indices, *, uvs=None, image=None, index_type=5125, node=None, edit=None, maps=None, material=None):
+    """An indexed, optionally UV-mapped mesh with one embedded base-colour texture, under one scene node.
+
+    `maps` adds further embedded PNGs by slot (metallicRoughness, normal, occlusion, emissive);
+    `material` is merged into the glTF material (factors, alphaMode…).
+    """
     image = image or png()
+    maps = maps or {}
     blocks = [b"".join(struct.pack("<3f", *p) for p in positions),
               b"".join(struct.pack("<" + INDEX_FORMATS[index_type], i) for i in indices)]
     if uvs is not None:
         blocks.append(b"".join(struct.pack("<2f", *uv) for uv in uvs))
+    first_image = len(blocks)
     blocks.append(image)
+    blocks.extend(maps.values())
     views, binary = [], b""
     for block in blocks:
         binary += b"\x00" * (-len(binary) % 4)
@@ -83,9 +93,19 @@ def mesh_glb(positions, indices, *, uvs=None, image=None, index_type=5125, node=
         accessors.append({"bufferView": 2, "componentType": 5126, "count": len(uvs), "type": "VEC2"})
     doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, **(node or {})}],
            "buffers": [{"byteLength": len(binary)}], "bufferViews": views, "accessors": accessors,
-           "images": [{"bufferView": len(views) - 1, "mimeType": "image/png"}], "textures": [{"source": 0}],
+           "images": [{"bufferView": first_image + i, "mimeType": "image/png"} for i in range(1 + len(maps))],
+           "textures": [{"source": i} for i in range(1 + len(maps))],
            "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
            "meshes": [{"primitives": [{"attributes": attributes, "indices": 1, "material": 0}]}]}
+    look = doc["materials"][0]
+    for number, slot in enumerate(maps, 1):
+        group, key = MAP_SLOTS[slot]
+        (look[group] if group else look)[key] = {"index": number}
+    for key, value in (material or {}).items():
+        if isinstance(value, dict) and isinstance(look.get(key), dict):
+            look[key].update(value)
+        else:
+            look[key] = value
     if edit:
         edit(doc)
     return pack_glb(doc, binary)

@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.10 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.11 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -34,7 +34,9 @@ The whole interface is the single file [index.html](index.html): markup, style a
 
 Generation is never available on the published page: it needs the local engine. The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
 
-The 3D view draws the file's own triangles with its scene transforms, simple lighting and the base-colour texture (WebGL 2; a cloud of the real vertices where WebGL 2 is missing). Three displays: textured, plain material, points. It is a quick look, not a PBR renderer: metallic, roughness, normal, occlusion and emissive maps, alpha blending, skins and animations are not drawn.
+The 3D view draws the file's own triangles with its scene transforms (WebGL 2; a cloud of the real vertices where WebGL 2 is missing). Four displays: rendering, base colour, shape, points. The rendering applies the glTF metallic-roughness material: base colour, metallic and roughness, normal, occlusion and emissive maps with their factors, alpha mask, UV sets 0 and 1, colour maps read as sRGB. It is lit by two fixed lights and a fixed sky/ground ambient, so it is a preview, not what an engine will show: no environment reflections or image-based lighting, no alpha blending (drawn opaque), no material extensions, texture transforms, sampler settings, skins or animations.
+
+The page reports a material whose factors are out of range the same way `warlike-i3d materials` refuses it.
 
 The page allows only its own script and style, by SHA-256, in a Content-Security-Policy it carries itself. After editing it, run `python scripts/seal_page.py`: it refreshes the two hashes and the copy shipped in the package (`warlike_i3d/ui/index.html`). CI fails if this was forgotten.
 
@@ -46,7 +48,7 @@ Run in the configured TripoSR Python environment:
 python -m warlike_i3d.web --upstream /path/to/TripoSR --weights /path/to/weights --output outputs
 ````
 
-Open the address printed at start-up, of the form `http://127.0.0.1:8765/#token=…`. It carries this session's key: the workspace keeps it for the tab and every `/api/` request must send it, so another local account cannot list jobs or download results by guessing the port. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. An uploaded file is checked before a job is created: its content must be a PNG, JPEG or WEBP matching its extension, at most 20 MiB and 16 megapixels (header inspection, not pixel decoding). The workspace runs the same code path as `warlike-i3d generate`, so its manifest records the same provenance (source and weights hashes, revision, duration). Completed results expose their generated GLB, not a placeholder. The interactive preview draws the generated triangles with their base-colour texture (see above for its limits). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
+Open the address printed at start-up, of the form `http://127.0.0.1:8765/#token=…`. It carries this session's key: the workspace keeps it for the tab and every `/api/` request must send it, so another local account cannot list jobs or download results by guessing the port. The service listens only on loopback; it is not intended for public deployment. Import a centered image with neutral or transparent background, choose CPU/CUDA, mesh and texture resolution, and start an experimental job. One inference job runs at a time; cancellation terminates the worker. An uploaded file is checked before a job is created: its content must be a PNG, JPEG or WEBP matching its extension, at most 20 MiB and 16 megapixels (header inspection, not pixel decoding). The workspace runs the same code path as `warlike-i3d generate`, so its manifest records the same provenance (source and weights hashes, revision, duration). Completed results expose their generated GLB, not a placeholder. The interactive preview renders the generated triangles with their material maps (see above for its limits). The exported GLB includes textures if generation and structural checks succeed. The in-memory task list is session-local; files remain on disk. No real GPU inference or browser certification has yet been performed.
 
 ## Structural GLB checks
 
