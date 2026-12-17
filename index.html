@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-utKi83iJSElzYZvT3edRzQzFxI3b9OBpr/3/SXIJ1fA='; style-src 'sha256-scnNIaiy9iH0QgZCe5+5H3QMSHg4FQ6XUv10zjFRfWI='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-FcJ8/YVugvRmr/+yoU1uij7NQUEU0M0RtSVM3JgHr/U='; style-src 'sha256-2yUMZTxkLcr7t5mV4AxwulLdfS2U79zxZ5uc61hI2Ls='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="W3D — WarLike Image to 3D : contrôle, aperçu et matériaux d'un modèle GLB dans le navigateur ; génération sur ta machine.">
 <title>W3D — WarLike Image to 3D</title>
 <style>
@@ -48,7 +48,9 @@ li:first-child{border-top:0}
 body.dropping main{outline:2px dashed #75b5fa;outline-offset:-6px}
 .job{border-top:1px solid #354354;padding:10px 0;overflow-wrap:anywhere;display:flex;align-items:center;justify-content:space-between;gap:8px}
 #report{margin-top:22px;padding-top:18px;border-top:1px solid #354354}
-#download,#reportLink{display:inline-block;margin:8px 0}
+#download,#reportLink,#lodManifest{display:inline-block;margin:8px 0}
+#lods li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+#lods li span{flex:1 1 220px}
 [hidden]{display:none!important}
 @media(max-width:900px){main{grid-template-columns:1fr}}
 </style>
@@ -84,6 +86,14 @@ body.dropping main{outline:2px dashed #75b5fa;outline-offset:-6px}
 <ul id="glbFacts"></ul>
 <p class="muted">Contrôle de structure uniquement : ni conformité glTF complète, ni qualité visuelle. Le rendu applique couleur, métal, rugosité, normales, occlusion et émission sous un éclairage fixe : un aperçu, pas le rendu d'un moteur de jeu (ni reflets d'environnement, ni transparence, ni animation).</p>
 <a id="reportLink" download="rapport-w3d.json">Enregistrer le rapport (JSON)</a>
+<div id="lodPanel">
+<h2>Niveaux de détail <span class="soon">Expérimental</span></h2>
+<p class="muted">Réduit le nombre de triangles ici même, sans Blender. Chaque niveau part de l'original ; les sommets gardés et les textures ne sont pas modifiés. À vérifier à l'œil avant publication.</p>
+<button type="button" id="makeLods">Créer les niveaux 50 %, 25 % et 10 %</button>
+<p id="lodStatus" role="status"></p>
+<ul id="lods"></ul>
+<a id="lodManifest" hidden download="lod-manifest.json">Enregistrer le manifeste des niveaux (JSON)</a>
+</div>
 <h2>Matériaux et textures</h2>
 <ul id="materials"></ul>
 <div class="maps" id="maps"></div>
@@ -409,7 +419,193 @@ const W3D = (() => {
     return {images, materials, missingUv, extensionsRequired: doc.extensionsRequired ?? []};
   }
 
-  return {probeImage, checkImage, readGlb, checkGlb, inspectMaterials, scene, computeNormals, multiply};
+  // ---- Levels of detail: edge collapse driven by quadric error, in the page.
+  // Every kept vertex is one of the source vertices, untouched: positions, normals and UVs are never
+  // invented or blended. A UV seam (two vertices at one position) is collapsed on both sides at once,
+  // so the surface stays closed; open borders slide along themselves; anything more tangled is locked.
+  function simplify(positions, indexIn, target) {
+    const n = positions.length / 3, tris = indexIn ? Uint32Array.from(indexIn) : Uint32Array.from({length: n - n % 3}, (_, i) => i);
+    const count = Math.floor(tris.length / 3), alive = new Uint8Array(count), vtris = Array.from({length: n}, () => []);
+    const group = new Uint32Array(n), members = [], keys = new Map();
+    for (let v = 0; v < n; v++) {
+      const key = positions[v * 3] + "," + positions[v * 3 + 1] + "," + positions[v * 3 + 2];
+      let g = keys.get(key);
+      if (g === undefined) { g = members.length; keys.set(key, g); members.push([]); }
+      group[v] = g; members[g].push(v);
+    }
+    const normal = (a, b, c, out) => {
+      const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+      const ux = positions[b * 3] - ax, uy = positions[b * 3 + 1] - ay, uz = positions[b * 3 + 2] - az, vx = positions[c * 3] - ax, vy = positions[c * 3 + 1] - ay, vz = positions[c * 3 + 2] - az;
+      out[0] = uy * vz - uz * vy; out[1] = uz * vx - ux * vz; out[2] = ux * vy - uy * vx;
+      return Math.hypot(out[0], out[1], out[2]);
+    };
+    const quadric = new Float64Array(members.length * 10), tmp = [0, 0, 0], tmp2 = [0, 0, 0];
+    const plane = (g, a, b, c, d, w) => {
+      const q = g * 10;
+      quadric[q] += a * a * w; quadric[q + 1] += a * b * w; quadric[q + 2] += a * c * w; quadric[q + 3] += a * d * w; quadric[q + 4] += b * b * w;
+      quadric[q + 5] += b * c * w; quadric[q + 6] += b * d * w; quadric[q + 7] += c * c * w; quadric[q + 8] += c * d * w; quadric[q + 9] += d * d * w;
+    };
+    let live = 0;
+    const edges = new Map(), welded = new Map();   // edge → its triangle, or -1 once seen twice
+    const note = (map, a, b, size, t) => { const key = a < b ? a * size + b : b * size + a; map.set(key, map.has(key) ? -1 : t); };
+    for (let t = 0; t < count; t++) {
+      const a = tris[t * 3], b = tris[t * 3 + 1], c = tris[t * 3 + 2];
+      if (a === b || b === c || a === c || group[a] === group[b] || group[b] === group[c] || group[a] === group[c]) continue;
+      const area = normal(a, b, c, tmp);
+      if (!(area > 0)) continue;
+      alive[t] = 1; live++;
+      const nx = tmp[0] / area, ny = tmp[1] / area, nz = tmp[2] / area, d = -(nx * positions[a * 3] + ny * positions[a * 3 + 1] + nz * positions[a * 3 + 2]);
+      for (const v of [a, b, c]) { vtris[v].push(t); plane(group[v], nx, ny, nz, d, area); }
+      note(edges, a, b, n, t); note(edges, b, c, n, t); note(edges, c, a, n, t);
+      note(welded, group[a], group[b], members.length, t); note(welded, group[b], group[c], members.length, t); note(welded, group[c], group[a], members.length, t);
+    }
+    const source = live, bn = new Array(n).fill(null);
+    for (const [key, t] of edges) {
+      if (t < 0) continue;
+      const a = Math.floor(key / n), b = key % n;
+      (bn[a] ??= new Set()).add(b); (bn[b] ??= new Set()).add(a);
+      const ga = group[a], gb = group[b];
+      if (welded.get(ga < gb ? ga * members.length + gb : gb * members.length + ga) < 0) continue;   // a seam: the surface continues
+      // A real open border: a plane through the edge, square to its triangle, holds the outline in place.
+      const area = normal(tris[t * 3], tris[t * 3 + 1], tris[t * 3 + 2], tmp);
+      const ex = positions[b * 3] - positions[a * 3], ey = positions[b * 3 + 1] - positions[a * 3 + 1], ez = positions[b * 3 + 2] - positions[a * 3 + 2];
+      let mx = ey * tmp[2] - ez * tmp[1], my = ez * tmp[0] - ex * tmp[2], mz = ex * tmp[1] - ey * tmp[0];
+      const length = Math.hypot(mx, my, mz);
+      if (!(length > 0) || !(area > 0)) continue;
+      mx /= length; my /= length; mz /= length;
+      const d = -(mx * positions[a * 3] + my * positions[a * 3 + 1] + mz * positions[a * 3 + 2]), w = (ex * ex + ey * ey + ez * ez) * 10;
+      plane(ga, mx, my, mz, d, w); plane(gb, mx, my, mz, d, w);
+    }
+    // 0 inside a surface, 1 on an open border, 2 on a two-sided seam, 3 locked.
+    const kind = new Uint8Array(n);
+    for (let v = 0; v < n; v++) { const borders = bn[v] ? bn[v].size : 0, twins = members[group[v]].length; kind[v] = borders === 0 ? (twins === 1 ? 0 : 3) : borders === 2 ? (twins === 1 ? 1 : twins === 2 ? 2 : 3) : 3; }
+    const twin = v => { const pair = members[group[v]]; return pair[0] === v ? pair[1] : pair[0]; };
+    for (let v = 0; v < n; v++) if (kind[v] === 2 && kind[twin(v)] !== 2) kind[v] = 3;
+    const partner = (a, b) => { const other = twin(a); for (const x of bn[other]) if (group[x] === group[b]) return x; return -1; };
+    const allowed = (a, b) => kind[a] === 0 || (kind[a] !== 3 && bn[a].has(b) && (kind[a] === 1 || partner(a, b) >= 0));
+    const cost = (a, b) => {
+      const p = group[a] * 10, q = group[b] * 10, x = positions[b * 3], y = positions[b * 3 + 1], z = positions[b * 3 + 2], s = i => quadric[p + i] + quadric[q + i];
+      return s(0) * x * x + 2 * s(1) * x * y + 2 * s(2) * x * z + 2 * s(3) * x + s(4) * y * y + 2 * s(5) * y * z + 2 * s(6) * y + s(7) * z * z + 2 * s(8) * z + s(9);
+    };
+    // Binary heap of candidate collapses; stale entries are recognised by the versions of their two vertices.
+    const heap = [], version = new Uint32Array(n);
+    const push = (a, b) => {
+      if (!allowed(a, b)) return;
+      const entry = {cost: cost(a, b), a, b, va: version[a], vb: version[b]};
+      let i = heap.length; heap.push(entry);
+      while (i > 0) { const parent = (i - 1) >> 1; if (heap[parent].cost <= entry.cost) break; heap[i] = heap[parent]; i = parent; }
+      heap[i] = entry;
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        let i = 0;
+        for (;;) { let child = 2 * i + 1; if (child >= heap.length) break; if (child + 1 < heap.length && heap[child + 1].cost < heap[child].cost) child++; if (heap[child].cost >= last.cost) break; heap[i] = heap[child]; i = child; }
+        heap[i] = last;
+      }
+      return top;
+    };
+    const around = v => { const set = new Set(); for (const t of vtris[v]) if (alive[t]) for (let k = 0; k < 3; k++) { const x = tris[t * 3 + k]; if (x !== v) set.add(x); } return set; };
+    for (let v = 0; v < n; v++) if (vtris[v].length) for (const x of around(v)) push(v, x);
+    // A collapse is refused if it would flip or flatten a triangle, or pinch the surface.
+    const valid = (a, b) => {
+      let shared = 0;
+      for (const t of vtris[a]) {
+        if (!alive[t]) continue;
+        const i = t * 3, p = tris[i], q = tris[i + 1], r = tris[i + 2];
+        if (p === b || q === b || r === b) { shared++; continue; }
+        const before = normal(p, q, r, tmp), after = normal(p === a ? b : p, q === a ? b : q, r === a ? b : r, tmp2);
+        if (!(after > before * 1e-4) || tmp[0] * tmp2[0] + tmp[1] * tmp2[1] + tmp[2] * tmp2[2] < .2 * before * after) return false;
+      }
+      const near = around(b); let common = 0;
+      for (const x of around(a)) if (near.has(x)) common++;
+      return common === shared;
+    };
+    const apply = (a, b) => {
+      for (const t of vtris[a]) {
+        if (!alive[t]) continue;
+        const i = t * 3;
+        if (tris[i] === b || tris[i + 1] === b || tris[i + 2] === b) { alive[t] = 0; live--; continue; }
+        for (let k = 0; k < 3; k++) if (tris[i + k] === a) tris[i + k] = b;
+        vtris[b].push(t);
+      }
+      vtris[a] = [];
+      if (bn[a]) { for (const x of bn[a]) { bn[x].delete(a); if (x !== b) { bn[x].add(b); bn[b].add(x); } } bn[a] = null; }
+      version[a]++; version[b]++;
+    };
+    while (live > target && heap.length) {
+      const {a, b, va, vb} = pop();
+      if (version[a] !== va || version[b] !== vb || !allowed(a, b)) continue;
+      const a2 = kind[a] === 2 ? twin(a) : -1, b2 = a2 >= 0 ? partner(a, b) : -1;
+      if (!valid(a, b) || (a2 >= 0 && !valid(a2, b2))) continue;
+      const from = group[a] * 10, into = group[b] * 10;
+      for (let i = 0; i < 10; i++) quadric[into + i] += quadric[from + i];
+      apply(a, b);
+      if (a2 >= 0) apply(a2, b2);
+      for (const kept of a2 >= 0 && b2 !== b ? [b, b2] : [b]) { vtris[kept] = vtris[kept].filter(t => alive[t]); for (const x of around(kept)) { push(kept, x); push(x, kept); } }
+    }
+    // Keep only the vertices still in use, in their original order.
+    const map = new Int32Array(n).fill(-1), kept = [], indices = new Uint32Array(live * 3);
+    let cursor = 0;
+    for (let t = 0; t < count; t++) if (alive[t]) for (let k = 0; k < 3; k++) { const v = tris[t * 3 + k]; if (map[v] < 0) { map[v] = kept.length; kept.push(v); } indices[cursor++] = map[v]; }
+    return {indices, kept: Uint32Array.from(kept), triangles: live, source};
+  }
+
+  const pick = (values, kept, size) => { if (!values) return null; const out = new Float32Array(kept.length * size); for (let i = 0; i < kept.length; i++) for (let k = 0; k < size; k++) out[i * size + k] = values[kept[i] * size + k]; return out; };
+
+  // One reduced copy of a checked model, as a new self-contained GLB. Materials, textures, images
+  // (byte for byte), nodes and scenes are carried over; geometry keeps positions, normals and UV sets 0-1.
+  function buildLod(model, ratio) {
+    const {doc, binary} = model;
+    if ((doc.skins ?? []).length || (doc.animations ?? []).length || model.parts.flat().some(part => part.primitive.targets))
+      fail("Modèles animés, avec squelette ou cibles de morphing : non pris en charge ici");
+    if (!(ratio > 0 && ratio <= 1)) fail("Taux de réduction invalide");
+    const chunks = [], views = [], accessors = [];
+    let length = 0, triangles = 0, sourceTriangles = 0;
+    const view = (bytes, target) => { const pad = -length & 3; if (pad) { chunks.push(new Uint8Array(pad)); length += pad; } views.push({buffer: 0, byteOffset: length, byteLength: bytes.byteLength, ...(target ? {target} : {})}); chunks.push(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)); length += bytes.byteLength; return views.length - 1; };
+    const accessor = (values, type, size, componentType, target, bounds) => {
+      const entry = {bufferView: view(values, target), componentType, count: values.length / size, type};
+      if (bounds) { entry.min = [Infinity, Infinity, Infinity]; entry.max = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < values.length; i++) { entry.min[i % 3] = Math.min(entry.min[i % 3], values[i]); entry.max[i % 3] = Math.max(entry.max[i % 3], values[i]); } }
+      accessors.push(entry); return accessors.length - 1;
+    };
+    const meshes = (doc.meshes ?? []).map((mesh, mi) => ({...(mesh.name ? {name: mesh.name} : {}), primitives: model.parts[mi].map(part => {
+      const primitive = part.primitive, attributes = primitive.attributes, vertices = part.positions.length / 3, mode = primitive.mode ?? 4;
+      const read = (name, type, size) => name in attributes ? attribute(doc, binary, attributes[name], type, size, vertices) : null;
+      let data = {positions: part.positions, normals: read("NORMAL", "VEC3", 3), uv0: read("TEXCOORD_0", "VEC2", 2), uv1: read("TEXCOORD_1", "VEC2", 2), indices: part.indices};
+      if (mode === 4) {
+        const had = Math.floor((part.indices ? part.indices.length : vertices) / 3);
+        sourceTriangles += had;
+        if (ratio < 1) {
+          const result = simplify(part.positions, part.indices, Math.max(4, Math.round(had * ratio)));
+          data = {positions: pick(data.positions, result.kept, 3), normals: pick(data.normals, result.kept, 3), uv0: pick(data.uv0, result.kept, 2), uv1: pick(data.uv1, result.kept, 2), indices: result.indices};
+          triangles += result.triangles;
+        } else triangles += had;
+      }
+      const out = {attributes: {POSITION: accessor(data.positions, "VEC3", 3, 5126, 34962, true)}, mode};
+      if (data.normals) out.attributes.NORMAL = accessor(data.normals, "VEC3", 3, 5126, 34962);
+      if (data.uv0) out.attributes.TEXCOORD_0 = accessor(data.uv0, "VEC2", 2, 5126, 34962);
+      if (data.uv1) out.attributes.TEXCOORD_1 = accessor(data.uv1, "VEC2", 2, 5126, 34962);
+      if (data.indices) out.indices = accessor(Uint32Array.from(data.indices), "SCALAR", 1, 5125, 34963);
+      if (int(primitive.material)) out.material = primitive.material;
+      return out;
+    })}));
+    const images = (doc.images ?? []).map((image, index) => ({...(image.name ? {name: image.name} : {}), mimeType: image.mimeType, bufferView: view(model.images[index].data)}));
+    const copy = JSON.parse(JSON.stringify(doc));
+    for (const name of ["animations", "skins"]) delete copy[name];
+    Object.assign(copy, {buffers: [{byteLength: length}], bufferViews: views, accessors, meshes});
+    if (images.length) copy.images = images;
+    copy.asset = {...(copy.asset ?? {}), version: "2.0", generator: "W3D index.html (niveau de détail expérimental)"};
+    const pad = -length & 3; if (pad) chunks.push(new Uint8Array(pad));
+    const text = new TextEncoder().encode(JSON.stringify(copy)), json = new Uint8Array(text.length + (-text.length & 3)).fill(0x20); json.set(text);
+    const total = 12 + 8 + json.length + 8 + length + pad, bytes = new Uint8Array(total), header = new DataView(bytes.buffer);
+    header.setUint32(0, 0x46546c67, true); header.setUint32(4, 2, true); header.setUint32(8, total, true);
+    header.setUint32(12, json.length, true); header.setUint32(16, 0x4e4f534a, true); bytes.set(json, 20);
+    header.setUint32(20 + json.length, length + pad, true); header.setUint32(24 + json.length, 0x004e4942, true);
+    let offset = 28 + json.length; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    return {bytes, triangles, sourceTriangles};
+  }
+
+  return {probeImage, checkImage, readGlb, checkGlb, inspectMaterials, scene, computeNormals, multiply, simplify, buildLod};
 })();
 
 // ---- Page. Nothing below runs outside a browser.
@@ -420,7 +616,7 @@ if (typeof document !== "undefined") (async () => {
   const number = value => value.toLocaleString("fr-FR");
   const hex = async bytes => crypto.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") : null;
   const canvas = $("preview"), MAP_NAMES = {base: "couleur", metallicRoughness: "métal/rugosité", normal: "normales", occlusion: "occlusion", emissive: "émission"};
-  let urls = [], sourceUrl = null, meshUrl = null, reportUrl = null, sourceFile = null;
+  let urls = [], lodUrls = [], opened = null, sourceUrl = null, meshUrl = null, reportUrl = null, sourceFile = null;
 
   // ---- Preview: the file's own triangles, lit, with its base-colour texture (WebGL 2).
   // Where WebGL 2 is missing, the same view falls back to a cloud of the real vertices.
@@ -615,7 +811,7 @@ if (typeof document !== "undefined") (async () => {
   // Check, preview and inspect one GLB, wherever it comes from (a local file or a finished job).
   async function show(bytes, label) {
     for (const url of urls) URL.revokeObjectURL(url);
-    urls = []; viewer.clear();
+    urls = []; viewer.clear(); resetLods(); opened = null;
     $("report").hidden = false; $("glbFacts").replaceChildren(); $("materials").replaceChildren(); $("maps").replaceChildren();
     let model;
     try { model = W3D.checkGlb(bytes); }
@@ -662,8 +858,50 @@ if (typeof document !== "undefined") (async () => {
     if (reportUrl) URL.revokeObjectURL(reportUrl);
     reportUrl = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type: "application/json"}));
     $("reportLink").href = reportUrl; $("reportLink").hidden = false;
+    opened = {model, label, digest, shown};
+    $("lodPanel").hidden = model.triangles < 8;
     return true;
   }
+
+  // ---- Levels of detail, made in this page from the file that is open.
+  const LOD_RATIOS = [.5, .25, .1], LOD_LIMIT = 400000;
+  function resetLods() {
+    for (const url of lodUrls) URL.revokeObjectURL(url);
+    lodUrls = []; $("lods").replaceChildren(); $("lodStatus").textContent = ""; $("lodManifest").hidden = true; $("makeLods").disabled = false; $("lodPanel").hidden = true;
+  }
+  const percent = value => (value * 100).toLocaleString("fr-FR", {maximumFractionDigits: 1}) + " %";
+  const describe = shown => shown.webgl ? number(shown.triangles) + " triangles dessinés." : number(shown.points) + " sommets affichés en nuage de points.";
+  $("makeLods").addEventListener("click", async () => {
+    const source = opened; if (!source) return;
+    if (source.model.triangles > LOD_LIMIT) { $("lodStatus").textContent = "Plus de " + number(LOD_LIMIT) + " triangles : utilise la commande « optimize » avec Blender pour ce modèle."; return; }
+    $("makeLods").disabled = true; $("lods").replaceChildren(); $("lodManifest").hidden = true;
+    const levels = [], row = (name, text, see, save) => {
+      const line = element("li"), view = element("button", "Voir", "quiet"); line.append(element("span", name + " · " + text), view); view.addEventListener("click", see);
+      if (save) { const link = element("a", "Enregistrer " + save.name); link.href = save.url; link.download = save.name; line.append(link); }
+      $("lods").append(line);
+    };
+    row("LOD0", "original, " + number(source.model.triangles) + " triangles", () => { $("previewStatus").textContent = source.label + " — original. " + describe(viewer.load(source.model)); });
+    try {
+      for (const [index, ratio] of LOD_RATIOS.entries()) {
+        $("lodStatus").textContent = "Calcul du niveau " + percent(ratio) + "…";
+        await new Promise(resolve => setTimeout(resolve, 30));   // let the status line appear before the page is busy
+        if (opened !== source) return;                             // another file was opened meanwhile
+        const result = W3D.buildLod(source.model, ratio), model = W3D.checkGlb(result.bytes), name = "lod" + (index + 1) + ".glb";
+        const url = URL.createObjectURL(new Blob([result.bytes], {type: "model/gltf-binary"})); lodUrls.push(url);
+        const actual = result.triangles / result.sourceTriangles, limited = actual > ratio * 1.05;
+        levels.push({level: index + 1, file: name, requested_ratio: ratio, triangles: result.triangles, actual_ratio: actual, bytes: result.bytes.length, sha256: await hex(result.bytes)});
+        row("LOD" + (index + 1), percent(ratio) + " demandé → " + number(result.triangles) + " triangles (" + percent(actual) + ")" + (limited ? ", réduction limitée par les coutures et les bords" : "") + " · " + size(result.bytes.length),
+          () => { $("previewStatus").textContent = source.label + " — LOD" + (index + 1) + ". " + describe(viewer.load(model)); }, {name, url});
+      }
+      const manifest = {source: {file: source.label, sha256: source.digest, triangles: source.model.triangles}, levels, status: "generated-not-certified",
+        method: "Réduction par fusion d'arêtes (erreur quadrique) dans le navigateur, chaque niveau à partir de l'original",
+        limitations: ["Qualité visuelle non certifiée : à vérifier avant publication", "Sommets conservés tels quels ; tangentes, couleurs de sommets et autres attributs non repris", "Coins où plus de deux îlots d'UV se rejoignent : non réduits", "Modèles animés, à squelette ou à cibles de morphing refusés"]};
+      const url = URL.createObjectURL(new Blob([JSON.stringify(manifest, null, 2)], {type: "application/json"})); lodUrls.push(url);
+      $("lodManifest").href = url; $("lodManifest").hidden = false;
+      $("lodStatus").textContent = "Niveaux créés dans ce navigateur. Compare-les avec « Voir » avant de les utiliser.";
+    } catch (error) { $("lodStatus").textContent = "Niveaux de détail impossibles : " + error.message; }
+    finally { if (opened === source) $("makeLods").disabled = false; }
+  });
 
   async function openGlb(file) {
     $("download").hidden = true;

@@ -111,3 +111,45 @@ def mesh_glb(positions, indices, *, uvs=None, image=None, index_type=5125, node=
     return pack_glb(doc, binary)
 
 QUAD = (((-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)), (0, 1, 2, 0, 2, 3), ((0, 1), (1, 1), (1, 0), (0, 0)))
+
+def torus(columns=48, rows=24):
+    """A closed torus with one UV chart: its two seams are duplicated vertices at identical positions."""
+    import math
+    positions, uvs, indices = [], [], []
+    for i in range(columns + 1):
+        for j in range(rows + 1):
+            # Wrap-around rows reuse exact values so both sides of a seam share one position.
+            cu, su = (1.0, 0.0) if i in (0, columns) else (math.cos(i / columns * 2 * math.pi), math.sin(i / columns * 2 * math.pi))
+            cv, sv = (1.0, 0.0) if j in (0, rows) else (math.cos(j / rows * 2 * math.pi), math.sin(j / rows * 2 * math.pi))
+            radius = 1 + 0.4 * cv
+            positions.append((radius * cu, 0.4 * sv, radius * su))
+            uvs.append((i / columns, j / rows))
+    for i in range(columns):
+        for j in range(rows):
+            a = i * (rows + 1) + j
+            b = a + rows + 1
+            indices += [a, b, a + 1, a + 1, b, b + 1]
+    return positions, indices, uvs
+
+def grid(cells=12):
+    """An open, gently waved square sheet from -1 to 1: one border, no seam."""
+    import math
+    positions = [(2 * i / cells - 1, 0.1 * math.sin(3 * i / cells) * math.cos(2 * j / cells), 2 * j / cells - 1) for i in range(cells + 1) for j in range(cells + 1)]
+    uvs = [(i / cells, j / cells) for i in range(cells + 1) for j in range(cells + 1)]
+    indices = []
+    for i in range(cells):
+        for j in range(cells):
+            a = i * (cells + 1) + j
+            b = a + cells + 1
+            indices += [a, a + 1, b, a + 1, b + 1, b]
+    return positions, indices, uvs
+
+def cube():
+    """A cube with one UV chart per face: every vertex is a corner where three charts meet."""
+    faces = [((-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)), ((1, -1, -1), (-1, -1, -1), (-1, 1, -1), (1, 1, -1)),
+             ((1, -1, 1), (1, -1, -1), (1, 1, -1), (1, 1, 1)), ((-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)),
+             ((-1, 1, 1), (1, 1, 1), (1, 1, -1), (-1, 1, -1)), ((-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1))]
+    positions = [corner for face in faces for corner in face]
+    uvs = [uv for _ in faces for uv in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    indices = [index for face in range(6) for index in (4 * face, 4 * face + 1, 4 * face + 2, 4 * face, 4 * face + 2, 4 * face + 3)]
+    return positions, indices, uvs

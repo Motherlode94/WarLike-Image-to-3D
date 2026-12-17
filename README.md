@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.11 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.12 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -29,7 +29,7 @@ See [roadmap](docs/ROADMAP.md) and [provider catalog](warlike_i3d/catalog.py).
 
 The whole interface is the single file [index.html](index.html): markup, style and code, with no other file to load. It works three ways:
 
-- **Published as a static site** (Cloudflare Pages serves the repository root) or **opened from disk**: check a source image, open or drop a GLB to check its structure, view it in 3D, list its PBR materials, save its embedded textures and save the inspection report as JSON. Everything runs in the browser; no file is uploaded.
+- **Published as a static site** (Cloudflare Pages serves the repository root) or **opened from disk**: check a source image, open or drop a GLB to check its structure, view it in 3D, list its PBR materials, save its embedded textures, save the inspection report as JSON, and make reduced levels of detail without Blender. Everything runs in the browser; no file is uploaded.
 - **Served by the local engine** (below): the same page, plus generation.
 
 Generation is never available on the published page: it needs the local engine. A "text to image" source is shown disabled and marked as coming soon: it does nothing yet (see the [roadmap](docs/ROADMAP.md)). The in-browser checks follow the same rules as the Python ones, and `tests/test_page.py` runs both on the same files and compares the verdicts (needs Node.js).
@@ -63,6 +63,8 @@ An experimental opt-in local CLI adapter is available. See [installation and lic
 Experimental local CLI on a dedicated Linux GPU host (24 GB-class VRAM). See [requirements, usage and limitations](docs/TRELLIS2.md). No GPU provisioning or remote API; the graphical workspace remains TripoSR-only. All generation backends await actual inference certification.
 
 ## Static mesh optimization
+
+Two experimental routes, neither certified: in the page (no install, see [LOD in the browser](docs/LOD.md#in-the-browser)) or with Blender from the command line.
 
 Experimental Blender-based LOD generation preserves the original GLB and records measured triangle counts for independently decimated variants. See [LOD instructions and limitations](docs/LOD.md). Visual quality, textures of reduced variants, and actual Blender execution remain uncertified.
 
