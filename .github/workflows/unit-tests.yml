@@ -42,7 +42,8 @@ jobs:
   browser:
     # index.html in Chromium: published, opened from disk and served by the local engine
     # (inference replaced by a stand-in), judged on what is really drawn.
-    runs-on: ubuntu-latest
+    # Pinned image: this Playwright version has no Chromium build for newer Ubuntu releases.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
