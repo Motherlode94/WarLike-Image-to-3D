@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.6 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.7 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -44,3 +44,7 @@ Experimental local CLI on a dedicated Linux GPU host (24 GB-class VRAM). See [re
 ## Static mesh optimization
 
 Experimental Blender-based LOD generation preserves the original GLB and records measured triangle counts for independently decimated variants. See [LOD instructions and limitations](docs/LOD.md). Visual quality, textures of reduced variants, and actual Blender execution remain uncertified.
+
+## PBR inspection and CPU tests
+
+Inspect GLB material factors, texture bindings and UV references, or extract embedded textures without re-encoding them. See [PBR inspection](docs/PBR.md). CPU-only unit tests run in GitHub Actions on PRs and main pushes; GPU inference, visual material editing and full rendered preview remain uncertified.
