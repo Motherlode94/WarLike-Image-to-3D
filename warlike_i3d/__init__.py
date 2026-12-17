@@ -1,2 +1,2 @@
 """WarLike Image-to-3D."""
-__version__ = "0.1.0-alpha.2"
+__version__ = "0.1.0-alpha.3"
