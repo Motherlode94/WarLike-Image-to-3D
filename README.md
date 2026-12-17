@@ -1,6 +1,6 @@
 # WarLike Image-to-3D
 
-Version 0.1.0-alpha.7 — experimental local workspace and TripoSR adapter, no inference backend certified.
+Version 0.1.0-alpha.8 — experimental local workspace and TripoSR adapter, no inference backend certified.
 
 Independent image-to-mesh production service for WarLike Modeliser, Asset Stores, Library and Engine. Local inference by default; remote GPU execution is opt-in. No images are sent to external services automatically.
 
@@ -48,3 +48,7 @@ Experimental Blender-based LOD generation preserves the original GLB and records
 ## PBR inspection and CPU tests
 
 Inspect GLB material factors, texture bindings and UV references, or extract embedded textures without re-encoding them. See [PBR inspection](docs/PBR.md). CPU-only unit tests run in GitHub Actions on PRs and main pushes; GPU inference, visual material editing and full rendered preview remain uncertified.
+
+## Template-based rigging
+
+Experimental local Blender binding of a static model to an aligned user-supplied skeleton template. See [rigging instructions](docs/RIGGING.md). Automatic anatomy, retargeting and animation generation are not implemented. Real Blender binding and visual quality remain uncertified.
